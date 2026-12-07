@@ -98,6 +98,23 @@ Linux file name need not be UTF-8. The sensor accepts a connection only from the
 a general parser on the broker's input, and non-UTF-8 paths need escaping) and D-Bus (a bus library and daemon on root's
 input path for no gain).
 
+**Filtering** (decided, 2026-12-07) happens in the sensor. A filesystem mark reports every change on the
+filesystem, and on a desktop most of them are in caches and browser profiles; only changes under the paths in the
+`[sensor]` table of `/etc/vigilant-canine/config.toml` leave the sensor. A rename is sent, with both ends, if either
+end is watched, so the broker sees where a watched file went. A change the sensor cannot place (its directory was
+removed before it was resolved, and never resolved earlier) is sent with its name alone: a spurious change costs the
+broker a lookup, a missed one a detection. The list is root's configuration, so filtering parses nothing an attacker
+writes, and it keeps the channel's volume to what the broker will act on. Rejected: filtering in the broker, which
+would carry every write on the filesystem across the socket to be discarded there. Watched paths are canonicalised
+when read, as far as they exist, because the kernel reports real paths and `/bin` is a symlink on a merged-`/usr`
+system; the part that does not exist yet is kept as written, so a directory created later is watched.
+
+While no broker is connected the sensor reads and discards changes; the broker verifies everything watched each
+time it connects, so nothing is lost but the individual reports. A broker that does not read for five seconds is
+dropped, so it cannot stall root. Not yet: `Rescan` and `Reload` are accepted and logged but do nothing, and each
+filesystem's handles are resolved through the first watched directory on it, which gives wrong paths for a watched
+directory that is a bind mount of a subtree (unmeasured).
+
 ### vigilant-canine-broker — the local service (decided, 2026-12-06)
 
 Runs as a dedicated system user with a `StateDirectory` and membership in `systemd-journal`. It owns:
@@ -174,9 +191,10 @@ A Cockpit page is the candidate for headless hosts later. It would use the same 
 
 ## Detection, by sensor
 
-### File integrity — fanotify (filesystem marks proposed and measured; btrfs decided, 2026-12-07)
+### File integrity — fanotify (filesystem marks decided, 2026-12-07; btrfs decided, 2026-12-07)
 
-Filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
+**Filesystem marks** (decided, 2026-12-07, on the measurements below and the VM suite that holds them):
+filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
 with `open_by_handle_at`, replacing the C++ code's mount marks. A filesystem mark sees a write whichever mount and
 namespace it came through, and DFID_NAME reports creations, deletions and renames, which mount marks cannot ask for.
 
@@ -403,8 +421,10 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.            |
 | 2026-12-06 | Build a thin slice through every component first, then deepen.                          |
 | 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.            |
+| 2026-12-07 | File integrity uses fanotify filesystem marks with `FAN_REPORT_DFID_NAME`.             |
 | 2026-12-07 | On btrfs the sensor mounts the top level read-only in its own namespace and marks that. |
 | 2026-12-07 | Sensor and broker talk over `SOCK_SEQPACKET` with `postcard` messages; peer checked.    |
+| 2026-12-07 | The sensor filters to the configured paths; the broker sees nothing else.               |
 
 ## Open decisions
 

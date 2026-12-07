@@ -11,12 +11,12 @@ Proposed choices are open to challenge.
 
 ## State of the work
 
-The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and the start of step 1: the
-sensor's fanotify layer and broker link in `crates/vc-sensor`, and the messages and channel between them in
-`crates/vc-proto`. The C++ tree was removed in one commit and is at the tag `cpp-final` (`git show cpp-final:<path>`);
-it never ran against a real system, so it is a source of ideas, not a parity target. `carried-over/` holds the data
-worth keeping from it, with the defects each file has; absorb a file into the crate that owns it, fix its defects on the
-way, and delete it in the same commit.
+The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and the start of step 1: the sensor
+in `crates/vc-sensor` (`vigilant-canined`: fanotify, filtering to the configured paths, and its end of the broker link),
+and the messages and channel between sensor and broker in `crates/vc-proto`. The C++ tree was removed in one commit and
+is at the tag `cpp-final` (`git show cpp-final:<path>`); it never ran against a real system, so it is a source of ideas,
+not a parity target. `carried-over/` holds the data worth keeping from it, with the defects each file has; absorb a file
+into the crate that owns it, fix its defects on the way, and delete it in the same commit.
 
 Work follows "Order of work" in the architecture doc: measure fanotify first (done), then one event end to end through
 every component, then deepen.
