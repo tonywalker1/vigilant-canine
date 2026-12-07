@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/vc-sensor"]
+# spikes/ are standalone measurements, not workspace members.
+exclude = ["spikes"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/tonywalker1/vigilant-canine"
+publish = false
+
+[workspace.dependencies]
+libc = "0.2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"

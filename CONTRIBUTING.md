@@ -24,8 +24,8 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 - **Follow the coding principles** in `external/better-ai-code/CODING_PRINCIPLES.md`: every constrained value gets a
   type that enforces its invariant once, at construction, so that an invalid value cannot be represented.
-- **Kernel-facing code comes with a test against the real kernel**, run in a throwaway VM with `virtme-ng`, not
-  against a mock of the interface. `spikes/fanotify-fid/run.sh` shows how; it needs `/dev/kvm` and no root.
+- **Kernel-facing code comes with a test against the real kernel**, run in a throwaway VM with `virtme-ng`, not against
+  a mock of the interface. `scripts/vm-test.sh` runs every `#[ignore]` test that way; it needs `/dev/kvm` and no root.
 - **A bug fix comes with a test** that fails without the fix and passes with it, whenever one can be written.
 - **Toolchains are pinned.** Use the versions the repository names; changing one is its own commit.
 - **Dependencies must be compatible with GPL-3.0-or-later**; `cargo-deny` will check this.
