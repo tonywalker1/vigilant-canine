@@ -72,7 +72,7 @@ It detects; it does not prevent. Prevention is a possible future (see eBPF below
  └────────────────────────────────────────────────────────────────────┘
 ```
 
-### vigilant-canined — the sensor (proposed)
+### vigilant-canined — the sensor (decided, 2026-12-06)
 
 The only process that runs as root, with its capability set bounded to what the kernel interfaces need
 (`CAP_SYS_ADMIN` for filesystem-wide fanotify marks, `CAP_DAC_READ_SEARCH` for `open_by_handle_at`, `CAP_BPF` and
@@ -85,7 +85,7 @@ Keeping rules out of the sensor is the main change from the C++ daemon, which ra
 notification as root. Rules are where configuration and attacker-influenced strings meet; they belong in the
 unprivileged process.
 
-### vigilant-canine-broker — the local service (proposed)
+### vigilant-canine-broker — the local service (decided, 2026-12-06)
 
 Runs as a dedicated system user with a `StateDirectory` and membership in `systemd-journal`. It owns:
 
@@ -100,7 +100,7 @@ Runs as a dedicated system user with a `StateDirectory` and membership in `syste
 - **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a
   laptop that was asleep or away catches up when it returns.
 
-### vigilant-canine-hub — the household view (proposed)
+### vigilant-canine-hub — the household view (separate process decided, 2026-12-06; details open)
 
 One machine in the household — whichever is always on — also runs the hub. A separate process and unit, so the other
 hosts open no listening port at all, and the code that parses network input is not present on them.
@@ -119,7 +119,7 @@ hosts open no listening port at all, and the code that parses network input is n
 **The hub cannot command hosts.** Hosts push; the hub acknowledges. Nothing flows from the hub to a host that changes
 the host's behaviour, so taking over the hub reveals the household's alerts but grants nothing on any other machine.
 
-### vigilant-canine-notify — desktop notifications (proposed)
+### vigilant-canine-notify — desktop notifications (decided, 2026-12-06)
 
 A small per-session agent (systemd user unit, with an XDG autostart fallback) that subscribes to the broker's D-Bus
 signals and posts freedesktop notifications. The C++ daemon tried to post notifications itself, from root, on a
@@ -179,7 +179,7 @@ Cheap checks run on a timer: Secure Boot state (efivars), whether the root disk 
 firewall ruleset is loaded, whether `sshd` accepts passwords, how long security updates have been pending. Each is a
 fact about the machine rather than an event, and each is something the household's admin can fix.
 
-## Privilege model (proposed)
+## Privilege model (decided, 2026-12-06)
 
 | Process                  | Runs as                        | Parses input from                  |
 |--------------------------|--------------------------------|------------------------------------|
@@ -252,10 +252,13 @@ a daemon that is meant to watch home directories.
 | 2026-12-05 | GTK 4 with libadwaita for the desktop app.                                    |
 | 2026-12-06 | The audience is a household network, not a single machine.                    |
 | 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.    |
+| 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit. |
 
 ## Open decisions
 
-1. **The process split and D-Bus API** above: sensor, broker, hub, notifier. Proposed, not agreed.
+1. ~~The process split and D-Bus API.~~ Decided 2026-12-06: four processes as above, D-Bus with polkit rather
+   than varlink (no broadcast signals for the notifier, and polkit is reached over D-Bus regardless) or one root
+   daemon (journal text, which any local user can write, would be parsed as root).
 2. **eBPF in place of audit**, and whether to use LSM hooks or tracepoints where both would work.
 3. **Enrolment**: how a host joins the hub. A short code shown on the hub and typed on the host (a PAKE such as SPAKE2
    so the code is never sent), or a fingerprint confirmed on both screens. Either must be doable by a non-expert.
