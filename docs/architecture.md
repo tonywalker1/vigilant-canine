@@ -285,6 +285,22 @@ One Cargo workspace:
 
 Everything else is `GPL-3.0-or-later` (**decided, 2026-12-06**).
 
+## Order of work (decided, 2026-12-06)
+
+The C++ tree failed between its components, not inside them: every part passed its tests and nothing had run end to end
+on a real system. The boundaries decided above are the costliest things to change later, so they are exercised first,
+with a thin slice through all of them, and the slice is then deepened.
+
+0. **Measure** fanotify filesystem marks with `FAN_REPORT_DFID_NAME` on ext4, xfs and btrfs subvolumes. The sensor's
+   design depends on the result.
+1. **One event, end to end**: a write to a watched file, seen by the sensor (with its VM test), stored by the broker,
+   signalled on D-Bus, posted by the notifier, forwarded to a hub enrolled by word code over mutual TLS, with silence
+   detection on the hub and a minimal app window. Installed from `cargo-deb` packages on dev-sys and one libvirt guest.
+2. **Deepen**: journal rules, eBPF, posture, off-host baselines and cross-host comparison, the real UI.
+
+Rejected: building up from the sensor (the hub protocol and enrolment would be exercised last, after everything beneath
+them had set around guesses) and hub first (silence detection is the part the author's network already has).
+
 ## Testing: against the real kernel from the first commit
 
 The C++ tree passed its unit tests and did not work, because every kernel interface was tested against a mock. In this
@@ -321,6 +337,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                     |
 | 2026-12-06 | Our own signed apt repository, built with `cargo-deb`, amd64 and arm64.        |
 | 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.   |
+| 2026-12-06 | Build a thin slice through every component first, then deepen.                |
 
 ## Open decisions
 
@@ -335,8 +352,6 @@ a daemon that is meant to watch home directories.
 6. ~~GTK binding style.~~ Decided 2026-12-06: `gtk4-rs` with Blueprint; see the app.
 7. ~~Toolchain policy.~~ Decided 2026-12-06: everything pinned; see "Toolchain" under "Distribution".
 8. ~~Distribution route.~~ Decided 2026-12-06: our own apt repository; see "Distribution".
-9. **Order of work.** Proposed: the sensor's fanotify path with its VM test, then broker and notifier for one host,
-   then the app, then the hub. The hub is what makes this different from a host monitor, so there is a case for
-   reaching it before eBPF and posture.
+9. ~~Order of work.~~ Decided 2026-12-06: a thin slice end to end first; see "Order of work".
 10. **The C++ tree on this branch**: delete it as each part reaches parity, or remove it in one step at the start and
     rely on `main` and history for reference.
