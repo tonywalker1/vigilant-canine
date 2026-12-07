@@ -90,6 +90,14 @@ Keeping rules out of the sensor is the main change from the C++ daemon, which ra
 notification as root. Rules are where configuration and attacker-influenced strings meet; they belong in the
 unprivileged process.
 
+**The sensor–broker channel** (decided, 2026-12-07) is a Unix `SOCK_SEQPACKET` socket at
+`/run/vigilant-canine/sensor.sock`, on which the sensor listens. The kernel keeps each message's boundaries, so root
+parses no framing. Messages are `postcard`-encoded versioned enums from `vc-proto`, with paths carried as bytes, since a
+Linux file name need not be UTF-8. The sensor accepts a connection only from the broker's user, checked with
+`SO_PEERCRED`, and what it parses from the broker is a handful of command variants. Rejected: JSON lines (root would run
+a general parser on the broker's input, and non-UTF-8 paths need escaping) and D-Bus (a bus library and daemon on root's
+input path for no gain).
+
 ### vigilant-canine-broker — the local service (decided, 2026-12-06)
 
 Runs as a dedicated system user with a `StateDirectory` and membership in `systemd-journal`. It owns:
@@ -212,6 +220,11 @@ What it costs: the sensor's unit must allow mount system calls (`@mount` in `Sys
 already places in a private namespace, and the sensor holds a view of every subvolume, snapshots included, which it
 already could reach as root. Rejected: watching only filesystems the host mounts at their top level, which leaves
 Fedora's `/` and `/home` unwatched.
+
+A directory handle names nothing once the directory is gone: `open_by_handle_at` returns `ESTALE`, and
+`crates/vc-sensor/tests/fanotify_vm.rs` holds the kernel to that. So a change inside a directory must be resolved before
+the directory is removed, or from a path remembered for that handle earlier; the sensor will keep such a cache,
+invalidated by the rename and delete events that change it.
 
 Not yet measured: kernels other than 6.12, overlayfs (container storage), and behaviour under load (`FAN_Q_OVERFLOW`).
 
@@ -348,9 +361,10 @@ them had set around guesses) and hub first (silence detection is the part the au
 The C++ tree passed its unit tests and did not work, because every kernel interface was tested against a mock. In this
 design, a sensor without a test that provokes the real kernel event and asserts on what arrives is not finished.
 
-- **Kernel-facing tests run in a throwaway VM.** `virtme-ng` (Debian 13 has 1.35) boots the host's own kernel with
-  the host filesystem mounted read-only, runs the test as root inside, and exits in seconds — fanotify and eBPF
-  tests need root and must not need it on the developer's machine.
+- **Kernel-facing tests run in a throwaway VM.** `virtme-ng` (Debian 13 has 1.35) boots the host's own kernel with the
+  host filesystem mounted read-only, runs the test as root inside, and exits in seconds — fanotify and eBPF tests need
+  root and must not need it on the developer's machine. `scripts/vm-test.sh` runs every `#[ignore]` test in the
+  workspace that way, against throwaway ext4, xfs and btrfs filesystems, and fails if any test does.
 - **Hub tests** use real libvirt guests on the development host, enrolled and reporting over the network.
 - Unit tests remain for rule evaluation, parsing and storage, where a mock is not hiding the thing under test.
 
@@ -390,6 +404,7 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-06 | Build a thin slice through every component first, then deepen.                          |
 | 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.            |
 | 2026-12-07 | On btrfs the sensor mounts the top level read-only in its own namespace and marks that. |
+| 2026-12-07 | Sensor and broker talk over `SOCK_SEQPACKET` with `postcard` messages; peer checked.    |
 
 ## Open decisions
 

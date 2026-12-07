@@ -11,8 +11,8 @@ Proposed choices are open to challenge.
 
 ## State of the work
 
-The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and no product code yet. The C++
-tree was removed in one commit and is at the tag `cpp-final`
+The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and the start of step 1: the
+sensor's fanotify layer in `crates/vc-sensor`. The C++ tree was removed in one commit and is at the tag `cpp-final`
 (`git show cpp-final:<path>`); it never ran against a real system, so it is a source of ideas, not a parity target.
 `carried-over/` holds the data worth keeping from it, with the defects each file has; absorb a file into the crate that
 owns it, fix its defects on the way, and delete it in the same commit.
@@ -48,6 +48,7 @@ principles' prototype exception, with one limit: a bug found there still gets a 
 
 ## Where to test
 
-Kernel-facing tests run as root inside a `virtme-ng` VM booting the host's kernel; `spikes/fanotify-fid/run.sh` is the
-pattern, and needs nothing on the host but `/dev/kvm`. Details of a particular machine or network used for testing
-belong in `CLAUDE.local.md`, which is not committed.
+Kernel-facing tests run as root inside a `virtme-ng` VM booting the host's kernel: `scripts/vm-test.sh` runs every
+`#[ignore]` test in the workspace there, against fixture filesystems `scripts/vm-guest.sh` makes, and needs nothing on
+the host but `/dev/kvm`. In this workspace `#[ignore]` means exactly that; do not use it for anything else. Details of a
+particular machine or network used for testing belong in `CLAUDE.local.md`, which is not committed.
