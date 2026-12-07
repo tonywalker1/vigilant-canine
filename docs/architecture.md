@@ -1,337 +1,274 @@
 # Vigilant Canine — Architecture
 
-## Overview
+This is the design for the Rust rewrite, on the `rust-rewrite` branch. The C++ implementation on `main` is described
+by `README.md` and the files under `docs/plans/`; where they disagree with this file about the rewrite, this file wins.
 
-Vigilant Canine is a host-level Intrusion Detection System (IDS) for home users and small offices. It monitors file
-integrity and system logs to detect suspicious activity, alerting users through desktop notifications and an optional
-dashboard.
+Each design choice below is marked **decided** (by Tony, with the date) or **proposed** (written down for review, not
+yet agreed). The open decisions are collected at the end.
 
-The system is designed around a client-server architecture with strict privilege separation and a well-defined API. The
-core daemon runs with no UI dependencies, making it lightweight enough to ship enabled-by-default in Linux
-distributions.
+## Purpose and audience
 
-## Design Principles
+Vigilant Canine watches a household's Linux machines — a few desktops and laptops, perhaps a small server — and says
+so, plainly, when something on one of them changes in a way it should not. **Decided (2026-12-06):** the unit is the
+home network, not a single machine. The household has one person who installs and looks after things and others who
+just use them. Neither is a security professional, and it is not enterprise software, so it does not compete with
+OSSEC, Wazuh, Falco or Tetragon.
 
-- **Simplicity over features.** Average Linux users must be able to install, understand, and use this without security
-  expertise.
-- **Low resource footprint.** Minimal dependencies, minimal CPU/memory usage, no heavy runtimes.
-- **Privilege separation.** The monitoring engine runs privileged; everything else runs unprivileged.
-- **Distro-shippable.** The core daemon must work with zero UI dependencies and sane defaults. Optional components
-  (web UI, notification client) are separate packages.
-- **Linux-first.** Linux is the primary target. BSD compatibility is not ruled out but is not a development priority.
+The design principles carried over from the original are still the ones that matter:
 
-## Component Architecture
+- **Simple enough to be used.** Security that is correct but unused protects nothing. Every feature has to be
+  explainable to the person who installs it, and every alert has to be actionable by the person who receives it.
+- **Low resource use.** It runs on laptops on battery. Nothing polls in a tight loop, and full scans are paced.
+- **Privilege separation.** The smallest possible amount of code runs as root, and none of it talks to the network or
+  parses input that another user controls.
+- **Distribution-shippable.** Sane defaults, no mandatory UI, systemd-managed, packaged as .deb first and .rpm second.
+
+## Threat model, and its honest limits
+
+What it is for:
+
+- Tampering with system files and configuration: binaries under `/usr`, files under `/etc` that should not change.
+- **Persistence** in places a user's session executes from: `~/.config/autostart`, `~/.config/systemd/user`,
+  `~/.local/bin`, shell rc files, `~/.ssh/authorized_keys`. These are the high-value paths on a desktop, and the ones
+  nothing on a stock distribution watches.
+- Authentication abuse: repeated failures, logins from unexpected places, privilege escalation.
+- Programs executed from places programs should not run from (`/tmp`, `/dev/shm`, a browser's download directory),
+  kernel modules loaded at runtime.
+- Posture that has drifted: Secure Boot turned off, a disk that no longer unlocks from the TPM, a firewall that is not
+  running, security updates left unapplied.
+- **A machine that goes quiet.**
+
+What it cannot do: an attacker with root on a host can stop that host's daemon, and, given time, make its local
+records say anything. Every monitor has this property — a cable can be unplugged, a proxy turned off — and the answer
+is not to give up but to make the attack visible somewhere else. Here that is the hub (below): a host that stops
+reporting is itself an alert, and the hub keeps its own copy of what each host's files looked like, so changing the
+local record does not change the hub's.
+
+It detects; it does not prevent. Prevention is a possible future (see eBPF below), not a goal of this design.
+
+## Components
 
 ```
-┌─────────────────────────────────────────────────────┐
-│  UI Layer (optional, unprivileged)                  │
-│  ┌───────────────┐  ┌────────────────────────────┐  │
-│  │ Desktop notif  │  │ Web dashboard / log viewer │  │
-│  │ (D-Bus client) │  │ (talks to API)             │  │
-│  └───────────────┘  └────────────────────────────┘  │
-├─────────────────────────────────────────────────────┤
-│  API Layer (reduced privilege)                      │
-│  ┌────────────────────────────────────────────────┐ │
-│  │ vigilant-canined-api                           │ │
-│  │ HTTP over Unix socket, auth, alert queries     │ │
-│  └────────────────────────────────────────────────┘ │
-├─────────────────────────────────────────────────────┤
-│  Engine Layer (privileged)                          │
-│  ┌──────────────┐ ┌────────────┐ ┌──────────────┐  │
-│  │ File integrity│ │ Log analysis│ │ Audit system │  │
-│  │ (fanotify)   │ │ (journal)  │ │ (libaudit)   │  │
-│  └──────────────┘ └────────────┘ └──────────────┘  │
-│  ┌────────────────────────────────────────────────┐ │
-│  │ vigilant-canined (core daemon)                 │ │
-│  │ EventBus, CorrelationEngine, PolicyEngine,     │ │
-│  │ AlertDispatcher, DbusNotifier, AuditMonitor    │ │
-│  └────────────────────────────────────────────────┘ │
-├─────────────────────────────────────────────────────┤
-│  Storage: SQLite (alerts, baselines, config state)  │
-└─────────────────────────────────────────────────────┘
+ ┌──────────────── each host ─────────────────────────────────────────┐
+ │                                                                    │
+ │  vigilant-canined          root, reduced capabilities, no network  │
+ │   fanotify · eBPF · posture checks · paced verification scans      │
+ │          │  narrow message stream over a Unix socket               │
+ │          ▼                                                         │
+ │  vigilant-canine-broker    unprivileged system user                │
+ │   journal reader · rules and correlation · SQLite store            │
+ │   D-Bus API on the system bus, authorised by polkit                │
+ │   hub client: store-and-forward ────────────────────────┐          │
+ │          │ system D-Bus                                 │          │
+ │          ▼                                              │          │
+ │  vigilant-canine-notify (per user session)              │          │
+ │  vigilant-canine        (GTK app)                       │          │
+ └─────────────────────────────────────────────────────────│──────────┘
+                                                           │ mutual TLS
+ ┌──────────────── one host in the household ──────────────▼──────────┐
+ │  vigilant-canine-hub       unprivileged, listens on the LAN        │
+ │   enrolment · network-wide store · off-host baselines              │
+ │   silence detection · outbound notification (mail, push)           │
+ └────────────────────────────────────────────────────────────────────┘
 ```
 
-### vigilant-canined (core daemon)
-
-The privileged engine that performs actual monitoring. Runs as root or with specific Linux capabilities
-(`CAP_DAC_READ_SEARCH`, `CAP_AUDIT_READ`, `CAP_SYS_ADMIN`).
-
-Responsibilities:
-- File integrity monitoring via fanotify (with inotify as a fallback where needed)
-- Log analysis via systemd journal
-- Rule evaluation and event correlation
-- Alert generation and dispatch (journal, D-Bus notifications, internal socket to API daemon)
-
-Written in C++. Managed by systemd.
-
-Key components:
-- **FanotifyMonitor** — Real-time file access event monitoring (Phase 1)
-- **JournalMonitor** — systemd journal rule-based log monitoring (Phase 2)
-- **AuditMonitor** — Linux audit subsystem monitoring with multi-record correlation (Phase 3)
-- **UserManager** — User discovery and home directory monitoring with policy enforcement
-- **CorrelationEngine** — Time-windowed event aggregation and threshold detection (Phase 2)
-- **EventBus** — Synchronous pub/sub event distribution with mutex serialization
-- **PolicyEngine** — Rule evaluation and event filtering
-- **AlertDispatcher** — Multi-channel alert routing (SQLite, journal, D-Bus)
-- **DbusNotifier** — Desktop notification delivery via freedesktop specification (Phase 2)
-
-### vigilant-canined-api (API daemon)
-
-An unprivileged process that provides the external API for UI clients. Communicates with the core daemon over an
-internal Unix socket for commands; reads alert and state data from the shared SQLite database.
-
-Responsibilities:
-- Serve a REST-like API over a Unix domain socket (HTTP over UDS)
-- Authenticate and authorize client requests (future)
-- Serve static web UI assets (optional, future)
-- Query alerts, baselines, and configuration state
-- Provide acknowledge/unacknowledge operations for alert triage
-
-Using a Unix socket by default means:
-- No network attack surface out of the box
-- Access control via file permissions on the socket
-- Can be proxied through nginx/caddy later if remote access is desired
-
-**Implementation Details:**
-
-Written in C++, using cpp-httplib for HTTP-over-Unix-socket support. The daemon:
-- Opens the SQLite database in read-write mode (for acknowledge operations only)
-- Provides RESTful JSON API endpoints (see docs/api.md)
-- Uses manual JSON serialization (no external JSON library dependency)
-- Implements pagination for large result sets (limit/offset parameters)
-- Returns structured error responses with error codes and messages
-
-**Security model:**
-- Runs as unprivileged user `vigilant-canine`
-- Unix socket created with 0660 permissions (owner and group only)
-- No detection rule modification allowed (read-only access to baselines)
-- Cannot trigger scans or modify monitoring behavior
-- Database access limited to reads and alert acknowledgment updates
-
-**API Endpoints:**
-- `GET /api/v1/health` - Health check
-- `GET /api/v1/alerts` - List alerts (paginated, filterable by acknowledged status)
-- `GET /api/v1/alerts/{id}` - Get specific alert
-- `POST /api/v1/alerts/{id}/acknowledge` - Mark alert as reviewed
-- `DELETE /api/v1/alerts/{id}/acknowledge` - Remove acknowledgment
-- `GET /api/v1/baselines` - List file integrity baselines (filterable by source)
-- `GET /api/v1/journal-events` - List journal log events
-- `GET /api/v1/audit-events` - List audit subsystem events
-
-See `docs/api.md` for complete API documentation.
-
-### Web dashboard (optional)
-
-A static-asset web frontend (HTML/JS) served by the API daemon. Provides a dashboard and log viewer for inspecting
-alerts and system status. No server-side runtime required beyond the API daemon — the frontend compiles to static
-files.
-
-### Desktop notifications (optional)
-
-Desktop notifications are delivered via **DbusNotifier**, a component within the core daemon that sends freedesktop
-notifications over the session D-Bus. The daemon gracefully degrades on headless systems (notifications are skipped if
-no session bus is available). Works with any desktop environment (KDE, GNOME, etc.).
-
-Notifications include alert severity mapping to urgency levels:
-- INFO → low urgency
-- WARNING → normal urgency
-- CRITICAL → critical urgency
-
-### User Home Directory Monitoring
-
-Home directory monitoring is handled by the **UserManager** component, which provides opt-in monitoring of user-installed software and configuration files while respecting privacy.
-
-**Design principles:**
-- **Opt-in by default**: Users must explicitly enable monitoring via `~/.config/vigilant-canine/config.toml`
-- **Policy enforcement**: Administrators can mandate monitoring for specific users/groups
-- **Privacy-focused**: Users control which paths are monitored and can exclude sensitive directories
-- **Per-user baselines**: User files are stored separately in the database (`source = "user:username"`)
-
-**How it works:**
-1. **User Discovery**: On startup, UserManager enumerates all users with UID >= 1000 and interactive shells
-2. **Policy Evaluation**: For each user, checks if monitoring applies (admin policy or user opt-in)
-3. **Config Loading**: Reads user configurations from `~/.config/vigilant-canine/config.toml`
-4. **Config Merging**: Merges system, policy, and user configurations with precedence rules (policy > user > system)
-5. **Baseline Creation**: Creates file integrity baselines for user files, stored with source attribution
-6. **Monitoring**: FanotifyMonitor watches user paths just like system paths, but alerts include username context
-
-**Policy enforcement:**
-- Administrators can configure `/etc/vigilant-canine/config.toml` with `[policy.home]` settings
-- Policy can require monitoring for specific users or groups (e.g., administrators, developers)
-- Policy can define mandatory paths that cannot be excluded by users
-- Users can opt out only if `allow_user_opt_out = true` in policy
-
-**Alert context:**
-Alerts for user files include username attribution, allowing administrators to identify which user's files triggered an alert.
-
-See [docs/user-monitoring.md](user-monitoring.md) for complete configuration and usage details.
-
-## Technology Decisions
-
-| Decision             | Choice                     | Rationale                                                    |
-|----------------------|----------------------------|--------------------------------------------------------------|
-| Engine language      | C++                        | Deep existing expertise, mature Linux API bindings            |
-|                      |                            | (fanotify, audit netlink, inotify), clang tooling already     |
-|                      |                            | configured. Memory safety addressed via ASAN/TSAN in CI and  |
-|                      |                            | strict clang-tidy rules.                                     |
-| Build system         | CMake                      | Standard for C++ projects, already in place.                  |
-| API transport        | HTTP over Unix domain socket | No network exposure by default, file-permission ACL,         |
-|                      |                            | easily proxied for remote access later.                      |
-| Storage              | SQLite                     | Single file, no separate service, C API, handles             |
-|                      |                            | single-host IDS scale easily, distro-friendly.               |
-| Web UI               | Static HTML/JS             | No server-side runtime, compiled to static assets,           |
-|                      |                            | framework TBD (leaning toward something lightweight          |
-|                      |                            | like Vue or Svelte).                                         |
-| Notifications        | D-Bus (freedesktop)        | Desktop-environment-agnostic, standard on Linux.             |
-| Primary target       | Linux                      | BSD not ruled out but not a development priority.             |
-
-### Alternatives Considered
-
-**Rust for the engine:** Stronger memory safety guarantees, relevant for a security-critical daemon. Decided against
-because C++ expertise means faster progress toward a working system, and the clang sanitizer/linter safety net is
-substantial. Could be revisited if the project grows contributors who prefer Rust.
-
-**Qt/QML desktop UI:** Natural fit for a KDE/C++ developer, but pulls in Qt as a dependency and limits the UI to
-desktop sessions. A web UI serves both desktop and headless use cases with less overall effort than maintaining
-separate Qt and GTK frontends.
-
-**TCP socket for the API:** Rejected for the default configuration because it adds unnecessary network attack surface
-on a host-level security tool. Unix socket provides the same functionality with better security properties.
-
-## Detection Capabilities
-
-### Phase 1 — File Integrity Monitoring ✅ Complete
-- Baseline filesystem state (hashes, permissions, ownership) for critical paths
-- Real-time change detection via fanotify
-- Alerts on unauthorized modifications to system binaries, configuration files, etc.
-- Package manager integration (rpm/dpkg) for verification
-
-**Components:** FanotifyMonitor, BaselineStore, Scanner, PackageVerifier
-
-### Phase 2 — Log Analysis ✅ Complete
-- Monitor systemd journal for suspicious patterns (failed auth, privilege escalation, service failures)
-- Rule-based pattern matching (regex, exact, contains, starts_with)
-- Time-windowed event correlation with threshold detection and debouncing
-- Desktop notifications via D-Bus (freedesktop specification)
-- Configurable rules with 10 sane defaults
+### vigilant-canined — the sensor (proposed)
 
-**Components:** JournalMonitor, CorrelationEngine, DbusNotifier
+The only process that runs as root, with its capability set bounded to what the kernel interfaces need
+(`CAP_SYS_ADMIN` for filesystem-wide fanotify marks, `CAP_DAC_READ_SEARCH` for `open_by_handle_at`, `CAP_BPF` and
+`CAP_PERFMON` for eBPF). It collects and does nothing else: no rule evaluation beyond the in-kernel filtering eBPF
+already does, no database, no D-Bus methods, no network (`RestrictAddressFamilies=AF_UNIX AF_NETLINK`). It writes a
+stream of typed events to the broker over a Unix socket and accepts back a handful of commands — rescan, reload —
+whose schema is fixed and small.
 
-**Default rules:**
-- Authentication failures (ssh, sudo, su, login)
-- Privilege escalation attempts
-- Service failures and crashes
-- Kernel errors and OOM events
-- Suspicious systemd operations
+Keeping rules out of the sensor is the main change from the C++ daemon, which ran rules, correlation, storage and
+notification as root. Rules are where configuration and attacker-influenced strings meet; they belong in the
+unprivileged process.
 
-### Phase 3 — auditd Integration ✅ Complete
-- Consume Linux audit events for deeper visibility (process execution, network connections, failed access, privilege changes)
-- Multi-record correlation (SYSCALL+EXECVE+CWD+PATH) with 100ms timeout windows
-- Command-line sanitization to prevent credential exposure in logs
-- 10 default audit rules for security monitoring
-- Graceful degradation when audit subsystem unavailable
-- Potential future integration with fapolicyd for policy enforcement (moving toward IPS)
+### vigilant-canine-broker — the local service (proposed)
 
-**Components:** AuditMonitor, AuditRule engine, AuditEventStore
-
-**Default rules:**
-- Unauthorized file access attempts
-- Process execution monitoring
-- Network connection tracking
-- Privilege escalation detection
-- User context attribution
-
-## Alert Flow
-
-1. A detection module (file integrity, log analysis, etc.) generates an event.
-2. The core daemon evaluates the event against rules and generates an alert if warranted.
-3. The alert is:
-   - Written to SQLite (for dashboard/API queries)
-   - Logged to the systemd journal (always — works with zero optional components)
-   - Dispatched via D-Bus signal (if the notification client is running)
-   - Optionally sent via email (future, requires careful design to avoid complexity)
-
-## Privilege Model
-
-| Component              | Runs as         | Capabilities needed                        |
-|------------------------|-----------------|---------------------------------------------|
-| vigilant-canined       | root (or caps)  | CAP_DAC_READ_SEARCH, CAP_AUDIT_READ, CAP_SYS_ADMIN |
-| vigilant-canined-api   | unprivileged    | Read access to SQLite DB, socket to daemon   |
-| Web UI                 | browser         | Talks to API via Unix socket (or proxy)      |
-| Notification client    | user session    | D-Bus session bus access                     |
-
-Compromising the API daemon or web UI does not grant root access. The core daemon accepts only a narrow set of
-commands over its internal socket (e.g., rescan, reload config) and validates them strictly.
-
-## Database Retention
-
-The vigilant-canine daemon implements automatic database retention to prevent unbounded growth.
-
-### Cleanup Timing
-
-- **At startup**: The daemon runs retention cleanup once when it starts, ensuring that extended shutdowns don't accumulate stale data.
-- **Periodically**: The daemon checks whether cleanup is due in the main event loop based on `interval_hours` configuration (default: 24 hours).
-
-This dual approach ensures the database stays clean without requiring external cron jobs or systemd timers.
-
-### Retention Policies
-
-| Table               | Default Retention | Rationale                                    |
-|---------------------|-------------------|----------------------------------------------|
-| `alerts`            | 90 days           | Security incidents, referenced longer        |
-| `audit_events`      | 30 days           | High-volume forensic data, standard rotation |
-| `journal_events`    | 30 days           | High-volume log data, matches audit events   |
-| `scans`             | 90 days           | Audit trail of verifications, debugging      |
-| `baselines`         | Never pruned      | Reference data, needed for integrity checks  |
-| `schema_version`    | Never pruned      | Migration bookkeeping                        |
-
-Retention periods are fully configurable via `[retention]` in the configuration file. Setting a retention period to `0` means "keep forever" (not recommended for high-volume tables).
-
-### Error Handling
-
-All pruning operations are **non-fatal**:
-- Failures are logged as warnings to the systemd journal
-- The daemon continues running even if cleanup fails
-- The database remains functional, it just grows larger
-- This ensures that retention issues don't bring down the daemon
-
-The failure mode is graceful: disk usage increases, but the system keeps running.
-
-### Implementation Details
-
-Pruning uses SQLite's `datetime()` function to delete records older than the configured retention period:
-
-```sql
-DELETE FROM table_name
-WHERE created_at < datetime('now', '-' || ? || ' days')
-```
-
-This approach is efficient and leverages SQLite's timestamp handling without needing application-side date parsing.
-
-## Database Storage Optimization
-
-### Copy-on-Write (COW) Handling
-
-SQLite databases perform poorly on copy-on-write filesystems due to excessive fragmentation from small random writes. Vigilant Canine automatically sets the NOCOW attribute on database directories and files.
-
-**Supported filesystems:**
-- Btrfs — via `FS_NOCOW_FL` ioctl flag
-- ZFS — ioctl silently ignored (filesystem doesn't support it)
-- bcachefs — ioctl silently ignored or may work (depends on kernel version)
-- ext4/XFS/other non-COW filesystems — ioctl silently ignored (harmless)
-
-**Implementation:**
-- Directory `/var/lib/vigilant-canine` created with nocow via tmpfiles.d (`h+C` attribute)
-- Runtime: nocow set on directory and database file via `FS_IOC_SETFLAGS` ioctl
-- Failures are non-fatal — databases work fine with COW, just with some performance overhead
-
-**When it applies:**
-- New database files inherit nocow from parent directory (on supporting filesystems)
-- Existing database files have nocow set explicitly on open
-- WAL and journal files inherit from directory
-
-**Rationale for unconditional setting:**
-- The ioctl is silently ignored on non-COW filesystems (harmless)
-- Detecting all COW filesystems is fragile and incomplete (new filesystems, custom builds)
-- No downside to attempting — worst case is a silent no-op
-- Simplifies code and handles all current and future COW filesystems
+Runs as a dedicated system user with a `StateDirectory` and membership in `systemd-journal`. It owns:
+
+- **The journal reader.** Log lines are text any local user can write (`logger`), which makes the journal the most
+  attacker-controlled input this program parses. It needs only journal read access, not root, so it lives here.
+- **Rules and correlation**: the journal rule set, threshold and time-window aggregation, deduplication.
+- **The local store**: SQLite, with the retention and NOCOW handling the C++ version already had.
+- **The local API**: a D-Bus interface on the system bus, `io.github.tonywalker1.VigilantCanine1`. Reading alerts
+  and acknowledging them are polkit actions, so access follows the distribution's own admin policy rather than socket
+  file modes. This replaces the HTTP-over-Unix-socket API: no browser can reach a Unix socket, and D-Bus with polkit
+  is how firewalld, fwupd and NetworkManager present themselves to their user interfaces.
+- **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a
+  laptop that was asleep or away catches up when it returns.
+
+### vigilant-canine-hub — the household view (proposed)
+
+One machine in the household — whichever is always on — also runs the hub. A separate process and unit, so the other
+hosts open no listening port at all, and the code that parses network input is not present on them.
+
+- **Enrolment.** Each host is enrolled once and holds a client certificate from the hub's own small CA; the hub
+  listens with mutual TLS (rustls) and accepts nothing from an unenrolled peer.
+- **Store-and-forward receiver**, with its own SQLite store of every host's alerts.
+- **Silence detection.** A host that has not reported for longer than its allowance — hours for a desktop, days for
+  a laptop — raises an alert on the hub. This is what turns "root can stop the daemon" from invisible to visible.
+- **Off-host baselines.** Hosts report the hashes of their watched files at each verification pass; the hub keeps its
+  own record and compares. Two hosts with the same package version should hold identical files, so the network also
+  gives a cross-check no single host has: a file that differs from the same package's file on its siblings is
+  suspicious on its face.
+- **Outbound notification** for people who are not at a desktop: mail, and perhaps a push service. Open.
+
+**The hub cannot command hosts.** Hosts push; the hub acknowledges. Nothing flows from the hub to a host that changes
+the host's behaviour, so taking over the hub reveals the household's alerts but grants nothing on any other machine.
+
+### vigilant-canine-notify — desktop notifications (proposed)
+
+A small per-session agent (systemd user unit, with an XDG autostart fallback) that subscribes to the broker's D-Bus
+signals and posts freedesktop notifications. The C++ daemon tried to post notifications itself, from root, on a
+session bus that does not exist for a system service; the notification has to be posted from inside the user's
+session, and this is the process that does it.
+
+### vigilant-canine — the GTK app (decided: GTK, 2026-12-05)
+
+GTK 4 with libadwaita, in Rust, app ID `io.github.tonywalker1.VigilantCanine`. It talks only to the local broker over
+D-Bus and holds no credentials of its own; when the broker is enrolled with a hub, the broker fetches the household
+view on the app's behalf. The one screen that matters most is "is everything all right?" — a host list with a clear
+yes or no for each — and every alert must say what happened, on which machine, and what to do about it.
+
+A Cockpit page is the candidate for headless hosts later. It would use the same D-Bus interface.
+
+## Detection, by sensor
+
+### File integrity — fanotify (proposed)
+
+Filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
+with `open_by_handle_at`. Two reasons for the change from the C++ code's mount marks: a mount mark sees only writes
+made through that mount, and systemd's `ProtectSystem=` gives the service a private copy of every mount, so the C++
+daemon very likely saw nothing but its own writes (never measured — this design does not depend on it); and DFID_NAME
+reports deletions and renames, which fd-based events cannot.
+
+Real-time events say *that* something changed. A paced verification scan, battery-aware as in the C++ scanner, says
+whether the content still matches: against the package manager's records for packaged files (`dpkg`'s md5sums,
+`rpm`'s SHA-256 digests), and against the sensor's own BLAKE3 baseline for everything else.
+
+**To measure first:** filesystem marks with FID reporting on each filesystem a household is likely to use. dev-sys has
+ext4 on `/`, xfs on `/var` and btrfs on `/home`, and btrfs subvolumes have historically been where FID reporting was
+restricted.
+
+### Logs — the systemd journal (proposed)
+
+Read by the broker, not the sensor (see above). The C++ default rule set — sshd and sudo failures, invalid users,
+privilege escalation, service failures, OOM kills — carries over as data.
+
+### Processes and the kernel — eBPF (proposed)
+
+Replaces the Linux audit subsystem. The C++ audit monitor never subscribed to the audit stream it read from, and the
+approach had deeper costs: on a host already running `auditd` the two compete, and audit's per-syscall records are
+heavy for what a household needs. eBPF programs, written in Rust with `aya`, filter in the kernel and send only what
+matters: program execution with its path and parent, credential changes, kernel module loads.
+
+Measured on dev-sys (Debian 13, kernel 6.12): `CONFIG_DEBUG_INFO_BTF=y`, and **`bpf` is in the active LSM list**
+(`/sys/kernel/security/lsm`), so programs can attach to LSM hooks — `bprm_check_security` for execution,
+`kernel_module_request` for modules — rather than to tracepoints that can change between kernel versions. The same
+hooks can refuse an operation, which is the route to prevention if it is ever wanted.
+
+The eBPF programs are a separate crate licensed `GPL-2.0-only OR MIT`: the kernel exposes most tracing helpers only to
+programs declaring a GPL-compatible licence, and GPL-3.0 is not compatible with the kernel's GPL-2.0.
+
+### Posture (proposed)
+
+Cheap checks run on a timer: Secure Boot state (efivars), whether the root disk is sealed to the TPM, whether a
+firewall ruleset is loaded, whether `sshd` accepts passwords, how long security updates have been pending. Each is a
+fact about the machine rather than an event, and each is something the household's admin can fix.
+
+## Privilege model (proposed)
+
+| Process                  | Runs as                        | Parses input from                  |
+|--------------------------|--------------------------------|------------------------------------|
+| `vigilant-canined`       | root, bounded capabilities     | the kernel; broker commands        |
+| `vigilant-canine-broker` | system user, `systemd-journal` | the journal; D-Bus callers         |
+| `vigilant-canine-hub`    | system user                    | the network, enrolled peers only   |
+| `vigilant-canine-notify` | the logged-in user             | broker signals                     |
+| `vigilant-canine` (app)  | the logged-in user             | broker replies                     |
+
+The broker holds the host's store and its hub client certificate, so compromising it gives an attacker the host's alert
+history and its ability to report to the hub, not root. The hub holds the household's store and the CA, so
+compromising it gives the household's alert history and the ability to enrol a new host, not any existing host. The
+notifier and the app hold nothing.
+
+## Storage
+
+SQLite via `rusqlite`, owned by the broker on each host and by the hub for the household. The C++ schema carries over
+with one change: `audit_events` becomes a table of eBPF process events. Retention defaults (90 days for alerts, 30 for
+event detail), startup-and-periodic pruning, and NOCOW on the state directory all carry over unchanged.
+
+## Configuration
+
+TOML, `/etc/vigilant-canine/config.toml`, with a `config.d/` drop-in directory read in lexical order so that packages
+and administrators can add rules without editing one shared file. The C++ section layout (`[monitor.*]`, `[scan]`,
+`[retention]`, `[[journal.rules]]`) carries over where its meaning does. Per-user home configuration from the C++
+version is replaced by a fixed default: the persistence paths listed under "Threat model" are watched for every
+human account, because they hold programs, not documents; anything beyond them is opt-in.
+
+## Workspace layout (proposed)
+
+One Cargo workspace:
+
+| Crate                      | Kind     | Purpose                                                     |
+|----------------------------|----------|-------------------------------------------------------------|
+| `vc-proto`                 | library  | Event and alert types; sensor↔broker and broker↔hub messages |
+| `vc-sensor`                | binary   | `vigilant-canined`                                           |
+| `vc-sensor-ebpf`           | eBPF     | Kernel-side programs (`GPL-2.0-only OR MIT`)                |
+| `vc-broker`                | binary   | `vigilant-canine-broker`                                     |
+| `vc-hub`                   | binary   | `vigilant-canine-hub`                                        |
+| `vc-notify`                | binary   | `vigilant-canine-notify`                                     |
+| `vc-app`                   | binary   | `vigilant-canine`, the GTK app                               |
+
+Everything else is `GPL-3.0-or-later` (**decided, 2026-12-06**).
+
+## Testing: against the real kernel from the first commit
+
+The C++ tree passed its unit tests and did not work, because every kernel interface was tested against a mock. In this
+design, a sensor without a test that provokes the real kernel event and asserts on what arrives is not finished.
+
+- **Kernel-facing tests run in a throwaway VM.** `virtme-ng` (Debian 13 has 1.35) boots the host's own kernel with
+  the host filesystem mounted read-only, runs the test as root inside, and exits in seconds — fanotify and eBPF
+  tests need root and must not need it on the developer's machine.
+- **Hub tests** use real libvirt guests on dev-sys, enrolled and reporting over the network.
+- Unit tests remain for rule evaluation, parsing and storage, where a mock is not hiding the thing under test.
+
+## What carries over from the C++ tree
+
+Worth keeping, as data or as design: the default journal rules; the configuration layout; the database schema,
+retention policy and NOCOW handling; the battery-aware scan pacing; distribution and package-manager detection; the
+systemd unit hardening, corrected for the issues above.
+
+Not carried over: the audit monitor, the HTTP API daemon, notification from the root daemon, and `ProtectHome=yes` on
+a daemon that is meant to watch home directories.
+
+## Decisions
+
+| Date       | Decision                                                                     |
+|------------|------------------------------------------------------------------------------|
+| 2026-12-05 | Rewrite in Rust, replacing C++.                                               |
+| 2026-12-05 | GTK 4 with libadwaita for the desktop app.                                    |
+| 2026-12-06 | The audience is a household network, not a single machine.                    |
+| 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.    |
+
+## Open decisions
+
+1. **The process split and D-Bus API** above: sensor, broker, hub, notifier. Proposed, not agreed.
+2. **eBPF in place of audit**, and whether to use LSM hooks or tracepoints where both would work.
+3. **Enrolment**: how a host joins the hub. A short code shown on the hub and typed on the host (a PAKE such as SPAKE2
+   so the code is never sent), or a fingerprint confirmed on both screens. Either must be doable by a non-expert.
+4. **Who can see the household view.** Every enrolled host's admin, or only the hub's.
+5. **Outbound notification from the hub**: mail only, or a push service as well (ntfy, self-hostable).
+6. **GTK binding style**: `gtk4-rs` with Blueprint UI files directly, or `relm4` on top.
+7. **Toolchain policy**: the minimum supported Rust version, given that development uses rustup's stable while Debian
+   proper builds with Debian's own `rustc`. aya's eBPF side has needed a nightly toolchain and `bpf-linker`; check
+   whether it still does before scaffolding that crate.
+8. **Distribution route**: our own apt repository built with `cargo-deb` first, and whether Debian proper is a goal
+   at all, since it requires every dependency crate to be packaged in Debian.
+9. **Order of work.** Proposed: the sensor's fanotify path with its VM test, then broker and notifier for one host,
+   then the app, then the hub. The hub is what makes this different from a host monitor, so there is a case for
+   reaching it before eBPF and posture.
+10. **The C++ tree on this branch**: delete it as each part reaches parity, or remove it in one step at the start and
+    rely on `main` and history for reference.
