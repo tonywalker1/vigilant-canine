@@ -90,6 +90,14 @@ Keeping rules out of the sensor is the main change from the C++ daemon, which ra
 notification as root. Rules are where configuration and attacker-influenced strings meet; they belong in the
 unprivileged process.
 
+**The sensor–broker channel** (decided, 2026-12-07) is a Unix `SOCK_SEQPACKET` socket at
+`/run/vigilant-canine/sensor.sock`, on which the sensor listens. The kernel keeps each message's boundaries, so root
+parses no framing. Messages are `postcard`-encoded versioned enums from `vc-proto`, with paths carried as bytes, since a
+Linux file name need not be UTF-8. The sensor accepts a connection only from the broker's user, checked with
+`SO_PEERCRED`, and what it parses from the broker is a handful of command variants. Rejected: JSON lines (root would run
+a general parser on the broker's input, and non-UTF-8 paths need escaping) and D-Bus (a bus library and daemon on root's
+input path for no gain).
+
 ### vigilant-canine-broker — the local service (decided, 2026-12-06)
 
 Runs as a dedicated system user with a `StateDirectory` and membership in `systemd-journal`. It owns:
@@ -396,6 +404,7 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-06 | Build a thin slice through every component first, then deepen.                          |
 | 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.            |
 | 2026-12-07 | On btrfs the sensor mounts the top level read-only in its own namespace and marks that. |
+| 2026-12-07 | Sensor and broker talk over `SOCK_SEQPACKET` with `postcard` messages; peer checked.    |
 
 ## Open decisions
 
