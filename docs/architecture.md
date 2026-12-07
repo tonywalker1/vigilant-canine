@@ -124,6 +124,12 @@ hosts open no listening port at all, and the code that parses network input is n
   suspicious on its face.
 - **Outbound notification** for people who are not at a desktop: mail, and perhaps a push service. Open.
 
+**Viewers** (decided, 2026-12-06). The hub marks some enrolled hosts as viewers, at enrolment or later. Only a
+viewer's broker may fetch the household view; every other host sees its own alerts and nothing more. On a viewer,
+polkit still decides which local users may ask, so the hub chooses the machines and each machine's own admin policy
+chooses the people. Rejected: every host a viewer (any host's admin, or any compromised broker, would see the whole
+household) and the view on the hub alone (useless when the hub is headless).
+
 **The hub cannot command hosts.** Hosts push; the hub acknowledges. Nothing flows from the hub to a host that changes
 the host's behaviour, so taking over the hub reveals the household's alerts but grants nothing on any other machine.
 
@@ -210,9 +216,9 @@ fact about the machine rather than an event, and each is something the household
 | `vigilant-canine` (app)  | the logged-in user             | broker replies                     |
 
 The broker holds the host's store and its hub client certificate, so compromising it gives an attacker the host's alert
-history and its ability to report to the hub, not root. The hub holds the household's store and the CA, so
-compromising it gives the household's alert history and the ability to enrol a new host, not any existing host. The
-notifier and the app hold nothing.
+history and its ability to report to the hub, not root; on a viewer host, the household's alert history as well. The hub
+holds the household's store and the CA, so compromising it gives the household's alert history and the ability to enrol
+a new host, not any existing host. The notifier and the app hold nothing.
 
 ## Storage
 
@@ -275,6 +281,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit. |
 | 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.     |
 | 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                 |
+| 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.              |
 
 ## Open decisions
 
@@ -284,7 +291,7 @@ a daemon that is meant to watch home directories.
 2. ~~eBPF in place of audit, and LSM hooks or tracepoints.~~ Decided 2026-12-06: eBPF, tracepoints first;
    see "Processes and the kernel".
 3. ~~Enrolment.~~ Decided 2026-12-06: a word code and a PAKE; see the hub.
-4. **Who can see the household view.** Every enrolled host's admin, or only the hub's.
+4. ~~Who can see the household view.~~ Decided 2026-12-06: viewer hosts, set on the hub; see the hub.
 5. **Outbound notification from the hub**: mail only, or a push service as well (ntfy, self-hostable).
 6. **GTK binding style**: `gtk4-rs` with Blueprint UI files directly, or `relm4` on top.
 7. **Toolchain policy**: the minimum supported Rust version, given that development uses rustup's stable while Debian
