@@ -1,32 +1,9 @@
-/.cache/
-/.github/
+# Cargo
+/target/
+
+# Editors
 /.idea/
-/.kdev4/
 /.vscode/
-/build/
-/containers/
-/external/
-/trash/
 
-# GoogleTest generated files
-*[1]_include.cmake
-*[1]_tests.cmake
-
-# Packaging artifacts
-*.rpm
+# Packages built by cargo-deb land under target/; anything built by hand elsewhere stays out too
 *.deb
-*.dsc
-*.changes
-*.buildinfo
-*.tar.xz
-*.orig.tar.gz
-/debian/.debhelper/
-/debian/vigilant-canine/
-/debian/vigilant-canine-api/
-/debian/files
-/debian/*.log
-/debian/*.substvars
-/obj-*/
-
-# RPM build
-/rpmbuild/

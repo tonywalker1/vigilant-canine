@@ -1,7 +1,8 @@
 # Vigilant Canine — Architecture
 
-This is the design for the Rust rewrite, on the `rust-rewrite` branch. The C++ implementation on `main` is described
-by `README.md` and the files under `docs/plans/`; where they disagree with this file about the rewrite, this file wins.
+This is the design for the Rust rewrite, on the `rust-rewrite` branch. The C++ implementation it replaces, with the
+`README.md` and `docs/plans/` that described it, is at the tag `cpp-final`; where they disagree with this file, this
+file wins.
 
 Each design choice below is marked **decided** (by Tony, with the date) or **proposed** (written down for review, not
 yet agreed). The open decisions are collected at the end.
@@ -183,8 +184,11 @@ restricted.
 
 ### Logs — the systemd journal (proposed)
 
-Read by the broker, not the sensor (see above). The C++ default rule set — sshd and sudo failures, invalid users,
-privilege escalation, service failures, OOM kills — carries over as data.
+Read by the broker, not the sensor (see above). The C++ default rule set — sshd, sudo and PAM failures, invalid users,
+sudo, su and pkexec use, service failures, kernel segfaults — is in `carried-over/journal-rules.toml`. Nine of its ten
+rules match only on fields the logging client writes (`SYSLOG_IDENTIFIER`, `MESSAGE`), so `logger -t sshd` forges an
+sshd alert. The rewrite matches identity on the journal's trusted fields (`_COMM`, `_EXE`, `_SYSTEMD_UNIT`, `_UID`) and
+treats the rest as content.
 
 ### Processes and the kernel — eBPF (decided, 2026-12-06)
 
@@ -318,18 +322,20 @@ design, a sensor without a test that provokes the real kernel event and asserts 
 
 ## What carries over from the C++ tree
 
-Worth keeping, as data or as design: the default journal rules; the configuration layout; the database schema,
-retention policy and NOCOW handling; the battery-aware scan pacing; distribution and package-manager detection; the
-systemd unit hardening, corrected for the issues above.
+`carried-over/` holds what was kept as data: the default journal rules (moved out of C++ into TOML), the database
+schema, the configuration examples, and the sensor's unit file and tmpfiles entry. Its `README.md` lists the defects
+each file brings with it, the worst being that most journal rules match on fields any local user can write. Kept as
+design, and readable at `cpp-final`: the retention policy and NOCOW handling, battery-aware scan pacing, and
+distribution and package-manager detection.
 
-Not carried over: the audit monitor, the HTTP API daemon, notification from the root daemon, and `ProtectHome=yes` on
-a daemon that is meant to watch home directories.
+Not carried over: the audit monitor, the HTTP API daemon, notification from the root daemon, and `ProtectHome=yes` on a
+daemon that is meant to watch home directories.
 
-**The tree goes in one commit** (decided, 2026-12-06), before the Rust workspace is scaffolded: what is worth keeping
-moves to where the workspace wants it, the rest is deleted with the RPM packaging, `README.md` and `CLAUDE.md` are
-rewritten in the same change, and `main`'s last C++ commit is tagged `cpp-final`. Code that never ran against a real
-system is no parity target, and a tree holding CMake and Cargo side by side misleads tools and readers alike. Rejected:
-deleting part by part at parity, and moving it to `legacy/cpp/`.
+**The tree went in one commit** (decided, 2026-12-06), before the Rust workspace was scaffolded: what was worth keeping
+moved to `carried-over/`, the rest was deleted with the RPM packaging, `README.md` and `CLAUDE.md` were rewritten in the
+same change, and `main`'s last C++ commit is tagged `cpp-final`. Code that never ran against a real system is no parity
+target, and a tree holding CMake and Cargo side by side misleads tools and readers alike. Rejected: deleting part by
+part at parity, and moving it to `legacy/cpp/`.
 
 ## Decisions
 
