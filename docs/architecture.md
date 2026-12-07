@@ -105,8 +105,16 @@ Runs as a dedicated system user with a `StateDirectory` and membership in `syste
 One machine in the household — whichever is always on — also runs the hub. A separate process and unit, so the other
 hosts open no listening port at all, and the code that parses network input is not present on them.
 
-- **Enrolment.** Each host is enrolled once and holds a client certificate from the hub's own small CA; the hub
-  listens with mutual TLS (rustls) and accepts nothing from an unenrolled peer.
+- **Enrolment** (decided, 2026-12-06). Each host is enrolled once and holds a client certificate from the hub's own
+  small CA; the hub listens with mutual TLS (rustls) and accepts nothing from an unenrolled peer. To enrol, the hub
+  (its CLI, or an admin's app) shows a short single-use word code, magic-wormhole style, valid for minutes; it is
+  entered on the new host, with word-list completion in the app. Both ends run a PAKE (SPAKE2, RFC 9382, or CPace;
+  the crate is chosen at implementation) over the code, so the code never crosses the network, an eavesdropper learns
+  nothing, and an attacker gets one guess before the code is void. The authenticated channel carries the hub's CA
+  certificate to the host and the host's certificate request to the hub. Removing a host is the hub forgetting its
+  certificate serial; a CA that issues only to itself needs no revocation lists. Rejected: comparing a fingerprint on
+  both screens (needs both at once, and fails by habitual "yes") and a one-time token file (the transfer is the hard
+  part, and a stray token is a credential).
 - **Store-and-forward receiver**, with its own SQLite store of every host's alerts.
 - **Silence detection.** A host that has not reported for longer than its allowance — hours for a desktop, days for
   a laptop — raises an alert on the hub. This is what turns "root can stop the daemon" from invisible to visible.
@@ -266,6 +274,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.    |
 | 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit. |
 | 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.     |
+| 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                 |
 
 ## Open decisions
 
@@ -274,8 +283,7 @@ a daemon that is meant to watch home directories.
    daemon (journal text, which any local user can write, would be parsed as root).
 2. ~~eBPF in place of audit, and LSM hooks or tracepoints.~~ Decided 2026-12-06: eBPF, tracepoints first;
    see "Processes and the kernel".
-3. **Enrolment**: how a host joins the hub. A short code shown on the hub and typed on the host (a PAKE such as SPAKE2
-   so the code is never sent), or a fingerprint confirmed on both screens. Either must be doable by a non-expert.
+3. ~~Enrolment.~~ Decided 2026-12-06: a word code and a PAKE; see the hub.
 4. **Who can see the household view.** Every enrolled host's admin, or only the hub's.
 5. **Outbound notification from the hub**: mail only, or a push service as well (ntfy, self-hostable).
 6. **GTK binding style**: `gtk4-rs` with Blueprint UI files directly, or `relm4` on top.
