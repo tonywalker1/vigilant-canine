@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 libc.workspace = true
+vc-proto = { path = "../vc-proto" }
 
 [lints]
 workspace = true

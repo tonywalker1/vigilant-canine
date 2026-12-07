@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vc-sensor"]
+members = ["crates/vc-proto","crates/vc-sensor"]
 # spikes/ are standalone measurements, not workspace members.
 exclude = ["spikes"]
 
