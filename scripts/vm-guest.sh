@@ -1,6 +1,7 @@
 #!/bin/bash
-# Inside the VM, as root (vm-test.sh starts it): makes the fixture filesystems, then runs each test binary's ignored
-# tests one at a time, so no two tests share a filesystem's event stream. The last line is the verdict vm-test.sh reads.
+# Inside the VM, as root (vm-test.sh starts it, with the file listing the test binaries): makes the fixture
+# filesystems, then runs each test binary's ignored tests one at a time, so no two tests share a filesystem's event
+# stream. The last line is the verdict vm-test.sh reads.
 #
 # Fixtures, exported to the tests:
 #   VC_VM_EXT4, VC_VM_XFS     an empty filesystem, mounted
@@ -39,8 +40,13 @@ fi
 export VC_VM_EXT4=$m/ext4 VC_VM_XFS=$m/xfs VC_VM_EXT4_BIND=$m/ext4-bind VC_VM_BTRFS_TOP=$m/btrfs VC_VM_BTRFS_SUB=$m/sub
 echo "kernel $(uname -r)"
 
+# $1 is a file listing the test binaries, one per line. Not the binaries themselves: vng passes the command on the
+# kernel command line, base64-encoded, and x86 cuts that line at 2048 bytes, so a long list left the guest with a
+# truncated command and the run hung without a word.
+mapfile -t tests < "$1"
 verdict=PASS
-for t in "$@"; do
+[[ ${#tests[@]} -gt 0 ]] || verdict="FAIL (no test binaries)"
+for t in "${tests[@]}"; do
     echo "== $(basename "$t")"
     "$t" --ignored --test-threads=1 || verdict=FAIL
 done

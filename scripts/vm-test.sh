@@ -23,7 +23,13 @@ for line in sys.stdin:
     if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m.get("executable"):
         print(m["executable"])')
 
-vng=(vng --run --user root --memory 2G --busybox "$cache/usr/bin/busybox" --exec "$root/scripts/vm-guest.sh ${tests[*]}")
+# The guest reads the list from the host's filesystem, which it sees read-only; see vm-guest.sh for why not argv.
+list=$root/target/vm-tests.list
+printf '%s\n' "${tests[@]}" > "$list"
+# A guest that never reaches its script (as when the test list overflowed the kernel command line) waits for ever;
+# bound it, with --foreground so vng keeps the terminal it insists on.
+vng=(timeout --foreground 900 vng --run --user root --memory 2G --busybox "$cache/usr/bin/busybox"
+     --exec "$root/scripts/vm-guest.sh $list")
 export PATH=$PATH:/usr/sbin:/sbin  # mkfs.* live in /usr/sbin, not on a user's PATH on Debian; the VM inherits it
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT

@@ -16,7 +16,7 @@ use crate::broker_link::{BrokerUid, LinkError, accept_broker};
 use crate::config::Config;
 use crate::fanotify::{EventBuffer, Group, MarkError, Resolver, changes, fsid_of};
 use crate::filter::Filter;
-use crate::log;
+use vc_log::log;
 
 /// How long a connecting broker has to say `Hello`. Events queue in the kernel meanwhile.
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(2);

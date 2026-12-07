@@ -1,0 +1,25 @@
+[package]
+name = "vc-broker"
+version = "0.0.0"
+description = "vigilant-canine-broker: the unprivileged local service"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vigilant-canine-broker"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite = "0.43.0"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+vc-log = { version = "0.0.0", path = "../vc-log" }
+vc-proto = { version = "0.0.0", path = "../vc-proto" }
+
+[dev-dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process"] }

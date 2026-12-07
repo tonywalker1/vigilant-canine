@@ -16,6 +16,15 @@ The coding principles live in a submodule, so clone with it:
 
 In an existing clone, `git submodule update --init` fetches it.
 
+## Building
+
+On Debian 13, the system side of a build and of the VM tests:
+
+    sudo apt install rustup build-essential pkg-config libsqlite3-dev virtme-ng
+
+`rustup` then installs the toolchain `rust-toolchain.toml` names on the first `cargo` command. The broker links the
+system SQLite rather than bundling its own, so SQLite's security fixes reach it through the distribution.
+
 ## Conduct
 
 This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
