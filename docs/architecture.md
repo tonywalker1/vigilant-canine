@@ -166,21 +166,41 @@ A Cockpit page is the candidate for headless hosts later. It would use the same 
 
 ## Detection, by sensor
 
-### File integrity — fanotify (proposed)
+### File integrity — fanotify (proposed; measured 2026-12-07)
 
 Filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
-with `open_by_handle_at`. Two reasons for the change from the C++ code's mount marks: a mount mark sees only writes
-made through that mount, and systemd's `ProtectSystem=` gives the service a private copy of every mount, so the C++
-daemon very likely saw nothing but its own writes (never measured — this design does not depend on it); and DFID_NAME
-reports deletions and renames, which fd-based events cannot.
+with `open_by_handle_at`, replacing the C++ code's mount marks. A filesystem mark sees a write whichever mount and
+namespace it came through, and DFID_NAME reports creations, deletions and renames, which mount marks cannot ask for.
 
 Real-time events say *that* something changed. A paced verification scan, battery-aware as in the C++ scanner, says
 whether the content still matches: against the package manager's records for packaged files (`dpkg`'s md5sums,
 `rpm`'s SHA-256 digests), and against the sensor's own BLAKE3 baseline for everything else.
 
-**To measure first:** filesystem marks with FID reporting on each filesystem a household is likely to use. dev-sys has
-ext4 on `/`, xfs on `/var` and btrfs on `/home`, and btrfs subvolumes have historically been where FID reporting was
-restricted.
+**Measured** in a virtme-ng VM booting Debian 13's kernel 6.12.118, on throwaway ext4, xfs and btrfs filesystems
+(`spikes/fanotify-fid/`; `run.sh` reproduces it, and the full output is beside it):
+
+- **ext4, xfs and the btrfs top level** accept the mark, and all six operations tried (mkdir, create and write, chmod,
+  rename, unlink, rmdir) arrive with the directory resolved to a path and the entry's name. A rename arrives once as
+  `FAN_RENAME` with both old and new names, as well as the `MOVED_FROM`/`MOVED_TO` pair. The kernel merges queued events
+  as it likes: the committed run shows `MODIFY|CLOSE_WRITE` as one event throughout, an earlier run delivered them
+  separately once, so nothing may depend on merging.
+- **Other mounts and namespaces:** the mark sees writes through a bind mount, from another mount namespace, and with the
+  watcher in a private namespace whose view is a read-only bind, as `ProtectSystem=strict` gives a service.
+- **The C++ design measured:** a mount mark may ask only for content events (`MODIFY`, `CLOSE_WRITE`; any inode event is
+  `EINVAL`), and from inside that private read-only namespace it saw **nothing** of writes made through the host's
+  mount, while the same mark in the host namespace saw them. The C++ daemon, running under `ProtectSystem=`, saw at most
+  its own writes.
+- **btrfs subvolumes:** a filesystem mark on a subvolume is refused with `EXDEV`, whether reached through its own mount
+  or as a path under the top level, and a mount mark on a subvolume's mount is `EINVAL` with inode events and `EXDEV`
+  without. A filesystem mark on the **top level** (subvolid 5) sees writes in every subvolume, even those made through
+  the subvolume's own mount; handles resolve to paths under the top-level mount (`<top>/sub/d`, not `/home/d`), and the
+  event carries the top level's fsid, not the subvolume's.
+
+So on a btrfs installation that mounts subvolumes rather than the top level at `/` and `/home` (Fedora's default, and
+openSUSE's), the sensor must mount the top-level subvolume itself, in its own mount namespace, mark that, and translate
+each resolved path from the subvolume's place under the top level to where the host mounts it, using
+`/proc/self/mountinfo`'s root column. The fsid cannot tell subvolumes apart; the path can. Not yet measured: kernels
+other than 6.12, overlayfs (container storage), and behaviour under load (`FAN_Q_OVERFLOW`).
 
 ### Logs — the systemd journal (proposed)
 
@@ -205,7 +225,7 @@ hooks are used for what has no tracepoint: credential changes (`task_fix_setuid`
 (`ptrace_access_check`), and BPF program loads (`bpf`), which is how an eBPF rootkit arrives. The same hooks can refuse
 an operation, which keeps prevention open without designing for it now.
 
-Measured on dev-sys (Debian 13, kernel 6.12): `CONFIG_DEBUG_INFO_BTF=y`, and `bpf` is in the active LSM list
+Measured on a Debian 13 workstation (kernel 6.12): `CONFIG_DEBUG_INFO_BTF=y`, and `bpf` is in the active LSM list
 (`/sys/kernel/security/lsm`) from Debian's own `CONFIG_LSM`, with no `lsm=` on the command line. On a kernel without
 the BPF LSM the sensor loses only the LSM-hook watches, keeps execution and module loads, and reports the gap as a
 posture finding rather than failing.
@@ -300,10 +320,11 @@ on a real system. The boundaries decided above are the costliest things to chang
 with a thin slice through all of them, and the slice is then deepened.
 
 0. **Measure** fanotify filesystem marks with `FAN_REPORT_DFID_NAME` on ext4, xfs and btrfs subvolumes. The sensor's
-   design depends on the result.
+   design depends on the result. Done 2026-12-07; see "File integrity".
 1. **One event, end to end**: a write to a watched file, seen by the sensor (with its VM test), stored by the broker,
    signalled on D-Bus, posted by the notifier, forwarded to a hub enrolled by word code over mutual TLS, with silence
-   detection on the hub and a minimal app window. Installed from `cargo-deb` packages on dev-sys and one libvirt guest.
+   detection on the hub and a minimal app window. Installed from `cargo-deb` packages on a development host and one
+   libvirt guest.
 2. **Deepen**: journal rules, eBPF, posture, off-host baselines and cross-host comparison, the real UI.
 
 Rejected: building up from the sensor (the hub protocol and enrolment would be exercised last, after everything beneath
@@ -317,7 +338,7 @@ design, a sensor without a test that provokes the real kernel event and asserts 
 - **Kernel-facing tests run in a throwaway VM.** `virtme-ng` (Debian 13 has 1.35) boots the host's own kernel with
   the host filesystem mounted read-only, runs the test as root inside, and exits in seconds — fanotify and eBPF
   tests need root and must not need it on the developer's machine.
-- **Hub tests** use real libvirt guests on dev-sys, enrolled and reporting over the network.
+- **Hub tests** use real libvirt guests on the development host, enrolled and reporting over the network.
 - Unit tests remain for rule evaluation, parsing and storage, where a mock is not hiding the thing under test.
 
 ## What carries over from the C++ tree

@@ -1,0 +1,13 @@
+[package]
+name = "fanotify-fid-probe"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Step 0 measurement: fanotify filesystem and mount marks with FAN_REPORT_DFID_NAME"
+
+[dependencies]
+libc = "0.2"
+
+# A standalone crate, not a member of the (future) workspace.
+[workspace]

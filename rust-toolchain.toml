@@ -1,0 +1,4 @@
+# Pinned, and bumped deliberately in a commit of its own (docs/architecture.md, "Toolchain").
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "rust-src"]
