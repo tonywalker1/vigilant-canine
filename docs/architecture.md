@@ -158,17 +158,29 @@ restricted.
 Read by the broker, not the sensor (see above). The C++ default rule set — sshd and sudo failures, invalid users,
 privilege escalation, service failures, OOM kills — carries over as data.
 
-### Processes and the kernel — eBPF (proposed)
+### Processes and the kernel — eBPF (decided, 2026-12-06)
 
 Replaces the Linux audit subsystem. The C++ audit monitor never subscribed to the audit stream it read from, and the
-approach had deeper costs: on a host already running `auditd` the two compete, and audit's per-syscall records are
-heavy for what a household needs. eBPF programs, written in Rust with `aya`, filter in the kernel and send only what
+approach had deeper costs: it depends on audit rules it may not be allowed to load, and audit's per-syscall records
+are heavy for what a household needs. eBPF programs, written in Rust with `aya`, filter in the kernel and send only what
 matters: program execution with its path and parent, credential changes, kernel module loads.
 
-Measured on dev-sys (Debian 13, kernel 6.12): `CONFIG_DEBUG_INFO_BTF=y`, and **`bpf` is in the active LSM list**
-(`/sys/kernel/security/lsm`), so programs can attach to LSM hooks — `bprm_check_security` for execution,
-`kernel_module_request` for modules — rather than to tracepoints that can change between kernel versions. The same
-hooks can refuse an operation, which is the route to prevention if it is ever wanted.
+**Attach points: tracepoints first, LSM hooks only where nothing else fits** (decided, 2026-12-06). An LSM hook fires
+when the kernel checks an operation, not when it succeeds: `bprm_check_security` runs for an exec that AppArmor then
+refuses, so a sensor built on it reports programs that never ran. Tracepoints such as `sched_process_exec` and
+`module_load` fire after the fact and are a stable kernel interface, so execution and module loads come from them. LSM
+hooks are used for what has no tracepoint: credential changes (`task_fix_setuid`), `ptrace` attaches
+(`ptrace_access_check`), and BPF program loads (`bpf`), which is how an eBPF rootkit arrives. The same hooks can refuse
+an operation, which keeps prevention open without designing for it now.
+
+Measured on dev-sys (Debian 13, kernel 6.12): `CONFIG_DEBUG_INFO_BTF=y`, and `bpf` is in the active LSM list
+(`/sys/kernel/security/lsm`) from Debian's own `CONFIG_LSM`, with no `lsm=` on the command line. On a kernel without
+the BPF LSM the sensor loses only the LSM-hook watches, keeps execution and module loads, and reports the gap as a
+posture finding rather than failing.
+
+Audit was the alternative and was rejected: a read-only multicast reader can coexist with `auditd`, but it sees only
+what someone else's rules generate, and a host that locks its rules at boot (`-e 2`, as the author's network does)
+leaves no way to add any.
 
 The eBPF programs are a separate crate licensed `GPL-2.0-only OR MIT`: the kernel exposes most tracing helpers only to
 programs declaring a GPL-compatible licence, and GPL-3.0 is not compatible with the kernel's GPL-2.0.
@@ -253,13 +265,15 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | The audience is a household network, not a single machine.                    |
 | 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.    |
 | 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit. |
+| 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.     |
 
 ## Open decisions
 
 1. ~~The process split and D-Bus API.~~ Decided 2026-12-06: four processes as above, D-Bus with polkit rather
    than varlink (no broadcast signals for the notifier, and polkit is reached over D-Bus regardless) or one root
    daemon (journal text, which any local user can write, would be parsed as root).
-2. **eBPF in place of audit**, and whether to use LSM hooks or tracepoints where both would work.
+2. ~~eBPF in place of audit, and LSM hooks or tracepoints.~~ Decided 2026-12-06: eBPF, tracepoints first;
+   see "Processes and the kernel".
 3. **Enrolment**: how a host joins the hub. A short code shown on the hub and typed on the host (a PAKE such as SPAKE2
    so the code is never sent), or a fingerprint confirmed on both screens. Either must be doable by a non-expert.
 4. **Who can see the household view.** Every enrolled host's admin, or only the hub's.
