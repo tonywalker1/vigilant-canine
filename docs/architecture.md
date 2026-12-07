@@ -258,6 +258,17 @@ Rejected for now: Debian proper (every dependency crate packaged in Debian, Debi
 eBPF build fit badly; a later aspiration, not a starting point) and Flatpak for the app (two install routes for one
 product, and a sandbox hole to the system bus; possible later, on top of the apt repository).
 
+### Toolchain (decided, 2026-12-06)
+
+Everything is pinned and bumped deliberately, each bump its own commit, so a build that breaks after one names the
+cause. A `rust-toolchain.toml` at the workspace root names an exact stable release (1.100.1 at the start); the eBPF
+crate has its own naming a dated nightly with `rust-src`, which aya's eBPF build still requires. `bpf-linker` comes from
+a pinned release tarball with a checked checksum, as its README advises for rustup users, not from `cargo install`.
+`Cargo.lock` is committed. `cargo-deny` checks every dependency's licence for compatibility with GPL-3.0 and the
+advisory database for known vulnerabilities. No minimum supported Rust version is promised: only we build the code.
+Rejected: floating on the latest toolchains (unreproducible, and nightly breaks the eBPF build with nothing in the
+repository changed) and holding to Debian 13's `rustc` 1.85 (old crate versions pinned for a deferred goal).
+
 ## Workspace layout (proposed)
 
 One Cargo workspace:
@@ -309,6 +320,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.   |
 | 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                     |
 | 2026-12-06 | Our own signed apt repository, built with `cargo-deb`, amd64 and arm64.        |
+| 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.   |
 
 ## Open decisions
 
@@ -321,9 +333,7 @@ a daemon that is meant to watch home directories.
 4. ~~Who can see the household view.~~ Decided 2026-12-06: viewer hosts, set on the hub; see the hub.
 5. ~~Outbound notification from the hub.~~ Decided 2026-12-06: mail via `sendmail` and a daily digest; see the hub.
 6. ~~GTK binding style.~~ Decided 2026-12-06: `gtk4-rs` with Blueprint; see the app.
-7. **Toolchain policy**: the minimum supported Rust version, given that development uses rustup's stable while Debian
-   proper builds with Debian's own `rustc`. aya's eBPF side has needed a nightly toolchain and `bpf-linker`; check
-   whether it still does before scaffolding that crate.
+7. ~~Toolchain policy.~~ Decided 2026-12-06: everything pinned; see "Toolchain" under "Distribution".
 8. ~~Distribution route.~~ Decided 2026-12-06: our own apt repository; see "Distribution".
 9. **Order of work.** Proposed: the sensor's fanotify path with its VM test, then broker and notifier for one host,
    then the app, then the hub. The hub is what makes this different from a host monitor, so there is a case for
