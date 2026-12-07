@@ -1,0 +1,3 @@
+[submodule "external/better-ai-code"]
+	path = external/better-ai-code
+	url = https://github.com/tonywalker1/better-ai-code.git

@@ -7,3 +7,6 @@
 
 # Packages built by cargo-deb land under target/; anything built by hand elsewhere stays out too
 *.deb
+
+# Per-checkout notes for Claude Code: machines and networks, never committed
+CLAUDE.local.md

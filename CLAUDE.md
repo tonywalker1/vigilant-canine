@@ -11,18 +11,34 @@ Proposed choices are open to challenge.
 
 ## State of the work
 
-The Rust rewrite has decisions and no code yet. The C++ tree was removed in one commit and is at the tag `cpp-final`
+The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and no product code yet. The C++
+tree was removed in one commit and is at the tag `cpp-final`
 (`git show cpp-final:<path>`); it never ran against a real system, so it is a source of ideas, not a parity target.
 `carried-over/` holds the data worth keeping from it, with the defects each file has; absorb a file into the crate that
 owns it, fix its defects on the way, and delete it in the same commit.
 
-Work follows "Order of work" in the architecture doc: measure fanotify first, then one event end to end through every
-component, then deepen.
+Work follows "Order of work" in the architecture doc: measure fanotify first (done), then one event end to end through
+every component, then deepen.
+
+## Coding principles
+
+Production code follows the coding principles of `better-ai-code`, a submodule at `external/better-ai-code`. It is
+pinned like a toolchain: moving it to a newer commit is a change of its own, and so is adopting each rule, skill or
+prompt that repository grows. If the import below is empty, run `git submodule update --init`.
+
+@external/better-ai-code/CODING_PRINCIPLES.md
+
+In Rust a newtype costs nothing at run time, so the principles' cost question nearly always comes out "narrow the
+type". Here that means, for example, a resolved path type rather than a `String`, an owned descriptor rather than a raw
+`i32` (the probe's third bug was exactly that), and enums for every closed set of choices. `spikes/` is the
+principles' prototype exception, with one limit: a bug found there still gets a test.
 
 ## Rules that come from how the C++ tree failed
 
 - **A kernel-facing feature is not done without a test that provokes the real kernel event** and asserts on what
   arrives, run as root inside a `virtme-ng` VM. A mock of the kernel interface is not such a test.
+- **A bug that is found gets a test, whenever one can be written**: one that fails on the code with the bug and
+  passes on the fix, checked both ways. If it needs root it runs in the VM like any kernel-facing test.
 - **Do not describe intended behaviour as achieved.** The C++ README listed every phase as complete for code that
   could not work. State what was run, where, and what it showed.
 - **Parse attacker-influenced input outside root.** Journal text, configuration strings and network input belong to
@@ -32,6 +48,6 @@ component, then deepen.
 
 ## Where to test
 
-dev-sys (Debian 13, kernel 6.12) has ext4, xfs and btrfs mounted and the BPF LSM active, and can run libvirt guests
-for hub tests. Anything needing root on dev-sys goes through the home-network repository's Ansible, not `sudo` typed
-by the user.
+Kernel-facing tests run as root inside a `virtme-ng` VM booting the host's kernel; `spikes/fanotify-fid/run.sh` is the
+pattern, and needs nothing on the host but `/dev/kvm`. Details of a particular machine or network used for testing
+belong in `CLAUDE.local.md`, which is not committed.
