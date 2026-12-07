@@ -166,7 +166,7 @@ A Cockpit page is the candidate for headless hosts later. It would use the same 
 
 ## Detection, by sensor
 
-### File integrity — fanotify (proposed; measured 2026-12-07)
+### File integrity — fanotify (filesystem marks proposed and measured; btrfs decided, 2026-12-07)
 
 Filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
 with `open_by_handle_at`, replacing the C++ code's mount marks. A filesystem mark sees a write whichever mount and
@@ -196,11 +196,24 @@ whether the content still matches: against the package manager's records for pac
   the subvolume's own mount; handles resolve to paths under the top-level mount (`<top>/sub/d`, not `/home/d`), and the
   event carries the top level's fsid, not the subvolume's.
 
-So on a btrfs installation that mounts subvolumes rather than the top level at `/` and `/home` (Fedora's default, and
-openSUSE's), the sensor must mount the top-level subvolume itself, in its own mount namespace, mark that, and translate
-each resolved path from the subvolume's place under the top level to where the host mounts it, using
-`/proc/self/mountinfo`'s root column. The fsid cannot tell subvolumes apart; the path can. Not yet measured: kernels
-other than 6.12, overlayfs (container storage), and behaviour under load (`FAN_Q_OVERFLOW`).
+**btrfs: the sensor mounts the top level privately** (decided, 2026-12-07). On a btrfs installation that mounts
+subvolumes rather than the top level at `/` and `/home` (Fedora's default, and openSUSE's), no mark can go on what the
+host mounts. So the sensor mounts each btrfs filesystem's top level (`subvolid=5`) read-only, `nosuid`, `nodev` and
+`noexec`, in its own mount namespace, marks that, and translates each resolved path from the subvolume's place under the
+top level to where the host mounts it, using the root column of the host's `/proc/1/mountinfo`. The fsid cannot tell
+subvolumes apart; the path can. A path in a subvolume the host does not mount (a snapshot, a container's storage) has no
+host path, and is reported against the filesystem and its subvolume instead.
+
+Measured on that layout (`root` and `home` subvolumes, only `home` mounted, read-write): the sensor-side read-only
+top-level mount is accepted alongside it, and every operation made through the host's `/home` arrives resolved to
+`<top>/home/...`, the host's mountinfo root column for that mount being `/home`.
+
+What it costs: the sensor's unit must allow mount system calls (`@mount` in `SystemCallFilter=`), which `ProtectSystem=`
+already places in a private namespace, and the sensor holds a view of every subvolume, snapshots included, which it
+already could reach as root. Rejected: watching only filesystems the host mounts at their top level, which leaves
+Fedora's `/` and `/home` unwatched.
+
+Not yet measured: kernels other than 6.12, overlayfs (container storage), and behaviour under load (`FAN_Q_OVERFLOW`).
 
 ### Logs — the systemd journal (proposed)
 
@@ -360,22 +373,23 @@ part at parity, and moving it to `legacy/cpp/`.
 
 ## Decisions
 
-| Date       | Decision                                                                       |
-|------------|--------------------------------------------------------------------------------|
-| 2026-12-05 | Rewrite in Rust, replacing C++.                                                |
-| 2026-12-05 | GTK 4 with libadwaita for the desktop app.                                     |
-| 2026-12-06 | The audience is a household network, not a single machine.                     |
-| 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.     |
-| 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit. |
-| 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.      |
-| 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                |
-| 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.              |
-| 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.   |
-| 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                     |
-| 2026-12-06 | Our own signed apt repository, built with `cargo-deb`, amd64 and arm64.        |
-| 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.   |
-| 2026-12-06 | Build a thin slice through every component first, then deepen.                 |
-| 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.   |
+| Date       | Decision                                                                                |
+|------------|-----------------------------------------------------------------------------------------|
+| 2026-12-05 | Rewrite in Rust, replacing C++.                                                         |
+| 2026-12-05 | GTK 4 with libadwaita for the desktop app.                                              |
+| 2026-12-06 | The audience is a household network, not a single machine.                              |
+| 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.              |
+| 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit.          |
+| 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.               |
+| 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                         |
+| 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.                       |
+| 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.            |
+| 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                              |
+| 2026-12-06 | Our own signed apt repository, built with `cargo-deb`, amd64 and arm64.                 |
+| 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.            |
+| 2026-12-06 | Build a thin slice through every component first, then deepen.                          |
+| 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.            |
+| 2026-12-07 | On btrfs the sensor mounts the top level read-only in its own namespace and marks that. |
 
 ## Open decisions
 
