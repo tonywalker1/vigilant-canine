@@ -4,4 +4,5 @@
 //! Tests marked `#[ignore]` in this workspace need root and the real kernel: `scripts/vm-test.sh` runs them inside a
 //! virtme-ng VM.
 
+pub mod broker_link;
 pub mod fanotify;

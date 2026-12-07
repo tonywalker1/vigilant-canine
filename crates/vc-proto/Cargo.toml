@@ -1,0 +1,16 @@
+[package]
+name = "vc-proto"
+version = "0.0.0"
+description = "Messages between the sensor and the broker, and the channel that carries them"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+rustix = { version = "1.1.6", features = ["net", "fs", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+
+[lints]
+workspace = true
