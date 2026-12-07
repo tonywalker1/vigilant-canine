@@ -130,6 +130,17 @@ Runs as a dedicated system user with a `StateDirectory` and membership in `syste
 - **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a
   laptop that was asleep or away catches up when it returns.
 
+**Its inputs run on threads** (decided, 2026-12-07): one per input — the sensor link now, D-Bus, the journal and the
+hub client as they arrive — each passing what it receives over a channel to the one thread that owns the SQLite
+connection. Every library involved has a blocking interface (`rusqlite`, `zbus::blocking`, `rustls` over a
+`TcpStream`, `sd-journal`), so the broker needs no async runtime, and a stack read under `gdb` or `strace` says what
+each thread is waiting on. Rejected: `tokio` (a large dependency tree in a security daemon, with the synchronous parts
+bridged into it regardless) and `smol` (the same shape with less around it for TLS and timers).
+
+The broker connects to the sensor and believes the socket only if `SO_PEERCRED` says root holds it. A sensor that has
+not started, or has restarted, is waited for with a backoff from half a second to thirty. In this first slice each
+change the sensor sends is stored as one alert; rules and deduplication come with step 2.
+
 ### vigilant-canine-hub — the household view (separate process decided, 2026-12-06; details open)
 
 One machine in the household — whichever is always on — also runs the hub. A separate process and unit, so the other
@@ -304,8 +315,12 @@ a new host, not any existing host. The notifier and the app hold nothing.
 
 ## Storage
 
-SQLite via `rusqlite`, owned by the broker on each host and by the hub for the household. The C++ schema carries over
-with one change: `audit_events` becomes a table of eBPF process events. Retention defaults (90 days for alerts, 30 for
+SQLite via `rusqlite`, owned by the broker on each host and by the hub for the household, linked against the system
+`libsqlite3` so that SQLite's security fixes arrive with the distribution's updates rather than our rebuilds. The C++
+schema carries over table by table as the broker comes to use each, with these changes: `audit_events` becomes a table
+of eBPF process events; paths are stored as `BLOB`, since a Linux path is bytes, not UTF-8; each closed set (severity,
+category, source) is `CHECK`ed; and the version lives in `PRAGMA user_version` instead of a `schema_version` table.
+`alerts` has moved so far (`crates/vc-broker/src/store.rs`). Retention defaults (90 days for alerts, 30 for
 event detail), startup-and-periodic pruning, and NOCOW on the state directory all carry over unchanged.
 
 ## Configuration
@@ -348,6 +363,7 @@ One Cargo workspace:
 | Crate                      | Kind     | Purpose                                                     |
 |----------------------------|----------|-------------------------------------------------------------|
 | `vc-proto`                 | library  | Event and alert types; sensor↔broker and broker↔hub messages |
+| `vc-log`                   | library  | stderr logging with sd-daemon priority prefixes              |
 | `vc-sensor`                | binary   | `vigilant-canined`                                           |
 | `vc-sensor-ebpf`           | eBPF     | Kernel-side programs (`GPL-2.0-only OR MIT`)                |
 | `vc-broker`                | binary   | `vigilant-canine-broker`                                     |
@@ -425,6 +441,7 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-07 | On btrfs the sensor mounts the top level read-only in its own namespace and marks that. |
 | 2026-12-07 | Sensor and broker talk over `SOCK_SEQPACKET` with `postcard` messages; peer checked.    |
 | 2026-12-07 | The sensor filters to the configured paths; the broker sees nothing else.               |
+| 2026-12-07 | The broker runs each input on its own thread, joined by channels; no async runtime.     |
 
 ## Open decisions
 
