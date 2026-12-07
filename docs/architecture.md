@@ -68,7 +68,7 @@ It detects; it does not prevent. Prevention is a possible future (see eBPF below
  ┌──────────────── one host in the household ──────────────▼──────────┐
  │  vigilant-canine-hub       unprivileged, listens on the LAN        │
  │   enrolment · network-wide store · off-host baselines              │
- │   silence detection · outbound notification (mail, push)           │
+ │   silence detection · outbound mail and daily digest               │
  └────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -122,7 +122,11 @@ hosts open no listening port at all, and the code that parses network input is n
   own record and compares. Two hosts with the same package version should hold identical files, so the network also
   gives a cross-check no single host has: a file that differs from the same package's file on its siblings is
   suspicious on its face.
-- **Outbound notification** for people who are not at a desktop: mail, and perhaps a push service. Open.
+- **Outbound notification** (decided, 2026-12-06): mail, handed to `/usr/sbin/sendmail`, so the hub holds no SMTP
+  credentials and the machine's own mail system (msmtp, Postfix) delivers. A **daily digest goes out even when nothing
+  happened**: a dead hub sends nothing, which looks exactly like a quiet day, so the missing digest is the alarm for the
+  hub itself. A webhook (one HTTP POST target, reaching ntfy, Gotify or Home Assistant, carrying a summary only) is the
+  expected next channel; native ntfy was rejected as one service a webhook already reaches.
 
 **Viewers** (decided, 2026-12-06). The hub marks some enrolled hosts as viewers, at enrolment or later. Only a
 viewer's broker may fetch the household view; every other host sees its own alerts and nothing more. On a viewer,
@@ -282,6 +286,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.     |
 | 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                 |
 | 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.              |
+| 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.   |
 
 ## Open decisions
 
@@ -292,7 +297,7 @@ a daemon that is meant to watch home directories.
    see "Processes and the kernel".
 3. ~~Enrolment.~~ Decided 2026-12-06: a word code and a PAKE; see the hub.
 4. ~~Who can see the household view.~~ Decided 2026-12-06: viewer hosts, set on the hub; see the hub.
-5. **Outbound notification from the hub**: mail only, or a push service as well (ntfy, self-hostable).
+5. ~~Outbound notification from the hub.~~ Decided 2026-12-06: mail via `sendmail` and a daily digest; see the hub.
 6. **GTK binding style**: `gtk4-rs` with Blueprint UI files directly, or `relm4` on top.
 7. **Toolchain policy**: the minimum supported Rust version, given that development uses rustup's stable while Debian
    proper builds with Debian's own `rustc`. aya's eBPF side has needed a nightly toolchain and `bpf-linker`; check
