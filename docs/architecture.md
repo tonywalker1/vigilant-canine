@@ -244,6 +244,20 @@ and administrators can add rules without editing one shared file. The C++ sectio
 version is replaced by a fixed default: the persistence paths listed under "Threat model" are watched for every
 human account, because they hold programs, not documents; anything beyond them is opt-in.
 
+## Distribution (decided, 2026-12-06)
+
+Packages are built with `cargo-deb` for amd64 and arm64 (a Raspberry Pi is the natural always-on hub) and published in
+our own signed apt repository: one package for the sensor, broker and notifier, one for the hub, one for the app.
+Because we build every binary, the toolchain is ours to choose, and the eBPF crate's nightly is a build detail rather
+than a constraint on users.
+
+The repository signing key is a supply-chain root: whoever holds it can ship code that runs as root on every subscribing
+host. The files can sit on any static host, since the signature, not the host, is what is trusted.
+
+Rejected for now: Debian proper (every dependency crate packaged in Debian, Debian's own `rustc`, and aya's nightly-only
+eBPF build fit badly; a later aspiration, not a starting point) and Flatpak for the app (two install routes for one
+product, and a sandbox hole to the system bus; possible later, on top of the apt repository).
+
 ## Workspace layout (proposed)
 
 One Cargo workspace:
@@ -294,6 +308,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.              |
 | 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.   |
 | 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                     |
+| 2026-12-06 | Our own signed apt repository, built with `cargo-deb`, amd64 and arm64.        |
 
 ## Open decisions
 
@@ -309,8 +324,7 @@ a daemon that is meant to watch home directories.
 7. **Toolchain policy**: the minimum supported Rust version, given that development uses rustup's stable while Debian
    proper builds with Debian's own `rustc`. aya's eBPF side has needed a nightly toolchain and `bpf-linker`; check
    whether it still does before scaffolding that crate.
-8. **Distribution route**: our own apt repository built with `cargo-deb` first, and whether Debian proper is a goal
-   at all, since it requires every dependency crate to be packaged in Debian.
+8. ~~Distribution route.~~ Decided 2026-12-06: our own apt repository; see "Distribution".
 9. **Order of work.** Proposed: the sensor's fanotify path with its VM test, then broker and notifier for one host,
    then the app, then the hub. The hub is what makes this different from a host monitor, so there is a case for
    reaching it before eBPF and posture.
