@@ -191,9 +191,10 @@ A Cockpit page is the candidate for headless hosts later. It would use the same 
 
 ## Detection, by sensor
 
-### File integrity — fanotify (filesystem marks proposed and measured; btrfs decided, 2026-12-07)
+### File integrity — fanotify (filesystem marks decided, 2026-12-07; btrfs decided, 2026-12-07)
 
-Filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
+**Filesystem marks** (decided, 2026-12-07, on the measurements below and the VM suite that holds them):
+filesystem-wide marks (`FAN_MARK_FILESYSTEM`) reporting directory handle and name (`FAN_REPORT_DFID_NAME`), resolved
 with `open_by_handle_at`, replacing the C++ code's mount marks. A filesystem mark sees a write whichever mount and
 namespace it came through, and DFID_NAME reports creations, deletions and renames, which mount marks cannot ask for.
 
@@ -420,6 +421,7 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.            |
 | 2026-12-06 | Build a thin slice through every component first, then deepen.                          |
 | 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.            |
+| 2026-12-07 | File integrity uses fanotify filesystem marks with `FAN_REPORT_DFID_NAME`.             |
 | 2026-12-07 | On btrfs the sensor mounts the top level read-only in its own namespace and marks that. |
 | 2026-12-07 | Sensor and broker talk over `SOCK_SEQPACKET` with `postcard` messages; peer checked.    |
 | 2026-12-07 | The sensor filters to the configured paths; the broker sees nothing else.               |
