@@ -1,117 +1,53 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Notes for Claude Code sessions in this repository. Collaboration style and formatting live in the global
+`~/CLAUDE.md` and are not repeated here.
 
-## Project Overview
+## Read first
 
-Vigilant Canine is a host-level Intrusion Detection System (IDS) for home users and small offices. The system monitors file integrity and system logs to detect suspicious activity, alerting users through desktop notifications and an optional dashboard.
+`docs/architecture.md` is the authority. Each choice in it is marked **decided** (with a date) or **proposed**. A
+decided choice records what was rejected and why; reopen one only with new evidence, and say what the evidence is.
+Proposed choices are open to challenge.
 
-**Critical Design Constraint**: Simplicity for average Linux users trumps features. This is NOT enterprise IDS/IPS software. The core daemon must work with zero UI dependencies and could ship enabled-by-default in distributions.
+## State of the work
 
-## Architecture
+The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and no product code yet. The C++
+tree was removed in one commit and is at the tag `cpp-final`
+(`git show cpp-final:<path>`); it never ran against a real system, so it is a source of ideas, not a parity target.
+`carried-over/` holds the data worth keeping from it, with the defects each file has; absorb a file into the crate that
+owns it, fix its defects on the way, and delete it in the same commit.
 
-Client-server architecture with strict privilege separation:
+Work follows "Order of work" in the architecture doc: measure fanotify first (done), then one event end to end through
+every component, then deepen.
 
-- **vigilant-canined** — Privileged daemon (root or CAP_DAC_READ_SEARCH + CAP_AUDIT_READ)
-  - File integrity monitoring (fanotify, inotify fallback)
-  - Log analysis (systemd journal)
-  - Rule evaluation and alert dispatch
-  - C++, managed by systemd
+## Coding principles
 
-- **vigilant-canined-api** — Unprivileged API daemon
-  - REST-like API over Unix domain socket
-  - Reads from shared SQLite database
-  - Optional static web UI asset serving
-  - No network exposure by default
+Production code follows the coding principles of `better-ai-code`, a submodule at `external/better-ai-code`. It is
+pinned like a toolchain: moving it to a newer commit is a change of its own, and so is adopting each rule, skill or
+prompt that repository grows. If the import below is empty, run `git submodule update --init`.
 
-- **Web dashboard** (optional) — Static HTML/JS frontend
-  - Alert viewer and log dashboard
-  - Compiles to static assets, no server-side runtime
+@external/better-ai-code/CODING_PRINCIPLES.md
 
-- **Desktop notifications** (optional) — D-Bus client
-  - Listens for alert signals from core daemon
-  - Delivers freedesktop notifications
+In Rust a newtype costs nothing at run time, so the principles' cost question nearly always comes out "narrow the
+type". Here that means, for example, a resolved path type rather than a `String`, an owned descriptor rather than a raw
+`i32` (the probe's third bug was exactly that), and enums for every closed set of choices. `spikes/` is the
+principles' prototype exception, with one limit: a bug found there still gets a test.
 
-**Key architectural principle**: Compromising the API daemon or web UI does NOT grant root access. The core daemon accepts only a narrow set of validated commands over its internal socket.
+## Rules that come from how the C++ tree failed
 
-See `docs/architecture.md` for complete details on component responsibilities, technology rationale, privilege model, and phased detection roadmap.
+- **A kernel-facing feature is not done without a test that provokes the real kernel event** and asserts on what
+  arrives, run as root inside a `virtme-ng` VM. A mock of the kernel interface is not such a test.
+- **A bug that is found gets a test, whenever one can be written**: one that fails on the code with the bug and
+  passes on the fix, checked both ways. If it needs root it runs in the VM like any kernel-facing test.
+- **Do not describe intended behaviour as achieved.** The C++ README listed every phase as complete for code that
+  could not work. State what was run, where, and what it showed.
+- **Parse attacker-influenced input outside root.** Journal text, configuration strings and network input belong to
+  the broker and the hub, never the sensor.
+- **Journal rules match identity on trusted fields only** (`_COMM`, `_EXE`, `_SYSTEMD_UNIT`, `_UID`);
+  `SYSLOG_IDENTIFIER` and `MESSAGE` are written by the client. `carried-over/README.md` has the detail.
 
-### Phase 1 Architecture Decisions
+## Where to test
 
-**Event System**: Uses synchronous EventBus (pub/sub pattern) instead of Boost.Asio. This
-simplified Phase 1 implementation while maintaining clean component boundaries. Asio deferred
-to Phase 2 for log analysis work.
-
-**Daemon Main Loop**: Simple `while (!should_stop) { sleep(1); }` loop with signal handlers.
-The fanotify monitor and event bus handle actual work asynchronously. No complex thread pool
-needed for file integrity monitoring workload.
-
-**Package Verification**: On-demand verification via PackageVerifier class, not
-fanotify-based. Cleaner separation and simpler implementation.
-
-These decisions were validated through implementation - don't second-guess them in future work.
-
-## Technology Stack
-
-- **Language**: C++ (primary), static HTML/JS (web UI)
-- **Build**: CMake
-- **Storage**: SQLite (alerts, baselines, config)
-- **API**: HTTP over Unix domain socket
-- **Notifications**: D-Bus (freedesktop standard)
-- **File monitoring**: fanotify (with inotify fallback)
-- **Log analysis**: systemd journal API
-- **Target**: Linux (BSD not ruled out but not a priority)
-
-## Code Style
-
-The project enforces strict formatting and linting:
-
-- **Formatter**: clang-format (see `.clang-format`)
-  - 100-character line limit
-  - 4-space indentation
-  - Attach braces (`BreakBeforeBraces: Attach`)
-  - Left pointer alignment (`PointerAlignment: Left`)
-  - No bin-packing of arguments/parameters
-
-- **Linter**: clang-tidy (see `.clang-tidy`)
-  - Comprehensive checks enabled (boost, bugprone, cert, cppcoreguidelines, hicpp, modernize, performance, readability)
-  - Memory safety is critical for a security daemon
-
-## Development Environment
-
-A development container is available in `containers/vc-dev/`:
-
-```bash
-# Build the development container
-cd containers/vc-dev
-./build.sh
-
-# Run the development container
-./run.sh
-```
-
-The container provides a consistent Linux development environment with necessary tools and libraries for building the daemon.
-
-## Security Considerations
-
-This is security-critical infrastructure software:
-
-- **Memory safety**: Strict clang-tidy rules, sanitizers in CI (ASAN/TSAN)
-- **Privilege separation**: The API daemon and UI run unprivileged
-- **No network exposure**: Unix socket by default (can be proxied later if needed)
-- **Input validation**: The core daemon strictly validates commands from the API daemon
-- **Audit trail**: All alerts logged to systemd journal (works with zero optional components)
-
-## Development Phases
-
-See `docs/architecture.md` for the phased detection roadmap:
-
-1. **Phase 1** (current focus) — File integrity monitoring via fanotify
-2. **Phase 2** — Log analysis via systemd journal
-3. **Phase 3** — auditd integration for deeper visibility
-
-Prevention (IPS) is a future goal, not immediate. Potential integration with fapolicyd for policy enforcement.
-
-## License
-
-GPLv3 — ensuring an open future for this software. See LICENSE for details.
+Kernel-facing tests run as root inside a `virtme-ng` VM booting the host's kernel; `spikes/fanotify-fid/run.sh` is the
+pattern, and needs nothing on the host but `/dev/kvm`. Details of a particular machine or network used for testing
+belong in `CLAUDE.local.md`, which is not committed.

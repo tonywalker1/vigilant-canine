@@ -1,0 +1,161 @@
+# The C++ daemon's built-in journal rules, transcribed from get_default_rules() in src/journal/journal_rule.cpp
+# (tag cpp-final) into the TOML form its configuration already accepted for custom rules. Read README.md in this
+# directory before absorbing them: most match on fields the logging process supplies, so they can be forged.
+#
+# Match types: exact, contains, regex, starts_with. Actions: auth_failure, privilege_escalation, service_state,
+# suspicious_log. Severities: info, warning, critical.
+
+[[journal.rules]]
+name = "ssh_auth_failure"
+description = "SSH authentication failures"
+action = "auth_failure"
+severity = "warning"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "sshd"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "Failed password"
+type = "contains"
+
+[[journal.rules]]
+name = "ssh_invalid_user"
+description = "SSH invalid user attempts"
+action = "auth_failure"
+severity = "warning"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "sshd"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "Invalid user"
+type = "contains"
+
+[[journal.rules]]
+name = "sudo_auth_failure"
+description = "Sudo authentication failures"
+action = "auth_failure"
+severity = "warning"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "sudo"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "authentication failure"
+type = "contains"
+
+[[journal.rules]]
+name = "sudo_command"
+description = "Successful sudo privilege escalation"
+action = "privilege_escalation"
+severity = "info"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "sudo"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "COMMAND="
+type = "contains"
+
+[[journal.rules]]
+name = "su_session"
+description = "Su privilege escalation"
+action = "privilege_escalation"
+severity = "info"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "su"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "session opened"
+type = "contains"
+
+[[journal.rules]]
+name = "service_failed"
+description = "Systemd service failures"
+action = "service_state"
+severity = "warning"
+enabled = true
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "Failed to start"
+type = "contains"
+
+[[journal.rules]]
+name = "kernel_segfault"
+description = "Kernel segmentation faults"
+action = "suspicious_log"
+severity = "warning"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "kernel"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "segfault"
+type = "contains"
+
+[[journal.rules]]
+name = "pam_auth_failure"
+description = "PAM authentication failures"
+action = "auth_failure"
+severity = "warning"
+enabled = true
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "pam_unix.*authentication failure"
+type = "regex"
+
+[[journal.rules]]
+name = "polkit_auth"
+description = "Polkit authentication requests"
+action = "privilege_escalation"
+severity = "info"
+enabled = true
+
+[[journal.rules.match]]
+field = "SYSLOG_IDENTIFIER"
+pattern = "polkitd"
+type = "exact"
+
+[[journal.rules.match]]
+field = "MESSAGE"
+pattern = "Registered Authentication Agent"
+type = "contains"
+
+[[journal.rules]]
+name = "pkexec_command"
+description = "Pkexec privilege escalation"
+action = "privilege_escalation"
+severity = "info"
+enabled = true
+
+[[journal.rules.match]]
+field = "_COMM"
+pattern = "pkexec"
+type = "exact"
