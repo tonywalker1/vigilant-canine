@@ -72,6 +72,10 @@ It detects; it does not prevent. Prevention is a possible future (see eBPF below
  └────────────────────────────────────────────────────────────────────┘
 ```
 
+Four processes, with the local API on the system D-Bus and polkit (decided, 2026-12-06). Rejected: one root daemon, as
+in C++, because journal text, which any local user can write, would be parsed as root; and varlink in place of D-Bus,
+because it has no broadcast signals for the notifier and polkit is reached over D-Bus regardless.
+
 ### vigilant-canined — the sensor (decided, 2026-12-06)
 
 The only process that runs as root, with its capability set bounded to what the kernel interfaces need
@@ -321,37 +325,32 @@ systemd unit hardening, corrected for the issues above.
 Not carried over: the audit monitor, the HTTP API daemon, notification from the root daemon, and `ProtectHome=yes` on
 a daemon that is meant to watch home directories.
 
+**The tree goes in one commit** (decided, 2026-12-06), before the Rust workspace is scaffolded: what is worth keeping
+moves to where the workspace wants it, the rest is deleted with the RPM packaging, `README.md` and `CLAUDE.md` are
+rewritten in the same change, and `main`'s last C++ commit is tagged `cpp-final`. Code that never ran against a real
+system is no parity target, and a tree holding CMake and Cargo side by side misleads tools and readers alike. Rejected:
+deleting part by part at parity, and moving it to `legacy/cpp/`.
+
 ## Decisions
 
-| Date       | Decision                                                                     |
-|------------|------------------------------------------------------------------------------|
-| 2026-12-05 | Rewrite in Rust, replacing C++.                                               |
-| 2026-12-05 | GTK 4 with libadwaita for the desktop app.                                    |
-| 2026-12-06 | The audience is a household network, not a single machine.                    |
-| 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.    |
+| Date       | Decision                                                                       |
+|------------|--------------------------------------------------------------------------------|
+| 2026-12-05 | Rewrite in Rust, replacing C++.                                                |
+| 2026-12-05 | GTK 4 with libadwaita for the desktop app.                                     |
+| 2026-12-06 | The audience is a household network, not a single machine.                     |
+| 2026-12-06 | Licence stays `GPL-3.0-or-later`; the eBPF crate is `GPL-2.0-only OR MIT`.     |
 | 2026-12-06 | Four processes per the privilege model; local API on system D-Bus with polkit. |
-| 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.     |
-| 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                 |
+| 2026-12-06 | eBPF replaces audit; tracepoints first, LSM hooks only where none exists.      |
+| 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                |
 | 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.              |
 | 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.   |
 | 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                     |
 | 2026-12-06 | Our own signed apt repository, built with `cargo-deb`, amd64 and arm64.        |
 | 2026-12-06 | Toolchains pinned exactly and bumped deliberately; `cargo-deny` on licences.   |
-| 2026-12-06 | Build a thin slice through every component first, then deepen.                |
+| 2026-12-06 | Build a thin slice through every component first, then deepen.                 |
+| 2026-12-06 | Remove the C++ tree in one commit, keeping its data; tag `main` `cpp-final`.   |
 
 ## Open decisions
 
-1. ~~The process split and D-Bus API.~~ Decided 2026-12-06: four processes as above, D-Bus with polkit rather
-   than varlink (no broadcast signals for the notifier, and polkit is reached over D-Bus regardless) or one root
-   daemon (journal text, which any local user can write, would be parsed as root).
-2. ~~eBPF in place of audit, and LSM hooks or tracepoints.~~ Decided 2026-12-06: eBPF, tracepoints first;
-   see "Processes and the kernel".
-3. ~~Enrolment.~~ Decided 2026-12-06: a word code and a PAKE; see the hub.
-4. ~~Who can see the household view.~~ Decided 2026-12-06: viewer hosts, set on the hub; see the hub.
-5. ~~Outbound notification from the hub.~~ Decided 2026-12-06: mail via `sendmail` and a daily digest; see the hub.
-6. ~~GTK binding style.~~ Decided 2026-12-06: `gtk4-rs` with Blueprint; see the app.
-7. ~~Toolchain policy.~~ Decided 2026-12-06: everything pinned; see "Toolchain" under "Distribution".
-8. ~~Distribution route.~~ Decided 2026-12-06: our own apt repository; see "Distribution".
-9. ~~Order of work.~~ Decided 2026-12-06: a thin slice end to end first; see "Order of work".
-10. **The C++ tree on this branch**: delete it as each part reaches parity, or remove it in one step at the start and
-    rely on `main` and history for reference.
+None at present. The ten raised in the first draft were settled on 2026-12-06; each is recorded in the section it
+governs, with what was rejected and why, and summarised in the table above.
