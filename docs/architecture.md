@@ -151,6 +151,12 @@ D-Bus and holds no credentials of its own; when the broker is enrolled with a hu
 view on the app's behalf. The one screen that matters most is "is everything all right?" — a host list with a clear
 yes or no for each — and every alert must say what happened, on which machine, and what to do about it.
 
+Written with `gtk4-rs` directly, each screen a GObject subclass with a composite template in Blueprint, compiled from
+`build.rs` by `blueprint-compiler` (decided, 2026-12-06). It is the route GNOME's own Rust apps take (Fractal, Loupe,
+Snapshot), so GNOME's documentation, translation tooling and examples apply unchanged; the subclassing boilerplate is
+mechanical. Rejected: `relm4` (less code, but a layer that trails gtk4-rs and libadwaita releases, with opaque macro
+errors) and GtkBuilder XML (verbose to write and review).
+
 A Cockpit page is the candidate for headless hosts later. It would use the same D-Bus interface.
 
 ## Detection, by sensor
@@ -287,6 +293,7 @@ a daemon that is meant to watch home directories.
 | 2026-12-06 | Enrolment by a single-use word code and a PAKE.                                 |
 | 2026-12-06 | Only hosts the hub marks as viewers may fetch the household view.              |
 | 2026-12-06 | The hub mails through `sendmail`, with a daily digest even when all is well.   |
+| 2026-12-06 | The app uses `gtk4-rs` directly, with Blueprint templates.                     |
 
 ## Open decisions
 
@@ -298,7 +305,7 @@ a daemon that is meant to watch home directories.
 3. ~~Enrolment.~~ Decided 2026-12-06: a word code and a PAKE; see the hub.
 4. ~~Who can see the household view.~~ Decided 2026-12-06: viewer hosts, set on the hub; see the hub.
 5. ~~Outbound notification from the hub.~~ Decided 2026-12-06: mail via `sendmail` and a daily digest; see the hub.
-6. **GTK binding style**: `gtk4-rs` with Blueprint UI files directly, or `relm4` on top.
+6. ~~GTK binding style.~~ Decided 2026-12-06: `gtk4-rs` with Blueprint; see the app.
 7. **Toolchain policy**: the minimum supported Rust version, given that development uses rustup's stable while Debian
    proper builds with Debian's own `rustc`. aya's eBPF side has needed a nightly toolchain and `bpf-linker`; check
    whether it still does before scaffolding that crate.
