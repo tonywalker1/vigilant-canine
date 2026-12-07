@@ -1,5 +1,5 @@
 kernel: 6.12.118+deb13-amd64
-statfs fsid: ext4 cc86592b20a05c36  xfs 70100000000  btrfs-top 8e753cbdd29756ec  btrfs-sub 8e753cbdd29757e9
+statfs fsid: ext4 fe7e728842a39892  xfs 70100000000  btrfs-top 8ec5bd174f93a9c6  btrfs-sub 8ec5bd174f93a8c3
 test: resolve a directory handle on ext4: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s 
 test: resolve a directory handle on xfs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s 
 test: resolve a directory handle on btrfs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s 
@@ -7,109 +7,109 @@ test: resolve a directory handle on btrfs/sub: test result: ok. 1 passed; 0 fail
 test: resolve a directory handle on sub: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s 
 
 === ext4: filesystem mark, writes through the marked mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/ext4
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/ext4
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=cc86592b:20a05c36 -> ok
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/ext4
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/ext4
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=fe7e7288:42a39892 -> ok
     READY
-    EVENT CREATE|ONDIR pid=597(mkdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
-    EVENT MODIFY|CLOSE_WRITE|CREATE pid=596(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT ATTRIB pid=598(chmod) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT RENAME pid=599(mv) fd=-1
-        old: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-        new: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT MOVED_FROM pid=599(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MOVED_TO pid=599(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE pid=600(rm) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE|ONDIR pid=601(rmdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
+    EVENT CREATE|ONDIR pid=637(mkdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
+    EVENT MODIFY|CLOSE_WRITE|CREATE pid=636(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT ATTRIB pid=638(chmod) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT RENAME pid=639(mv) fd=-1
+        old: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+        new: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT MOVED_FROM pid=639(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MOVED_TO pid=639(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE pid=640(rm) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE|ONDIR pid=641(rmdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
     DONE
 
 === xfs: filesystem mark, writes through the marked mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/xfs
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/xfs
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/xfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=00000701:00000000 -> ok
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/xfs
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/xfs
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/xfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=00000701:00000000 -> ok
     READY
-    EVENT CREATE|ONDIR pid=611(mkdir) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs name="d"
-    EVENT CREATE pid=610(bash) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=610(bash) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="f"
-    EVENT ATTRIB pid=612(chmod) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="f"
-    EVENT RENAME pid=613(mv) fd=-1
-        old: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="f"
-        new: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="g"
-    EVENT MOVED_FROM pid=613(mv) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="f"
-    EVENT MOVED_TO pid=613(mv) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="g"
-    EVENT DELETE pid=614(rm) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs/d name="g"
-    EVENT DELETE|ONDIR pid=615(rmdir) fd=-1
-        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.PYJgKw/mnt/xfs name="d"
+    EVENT CREATE|ONDIR pid=651(mkdir) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs name="d"
+    EVENT CREATE pid=650(bash) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=650(bash) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="f"
+    EVENT ATTRIB pid=652(chmod) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="f"
+    EVENT RENAME pid=653(mv) fd=-1
+        old: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="f"
+        new: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="g"
+    EVENT MOVED_FROM pid=653(mv) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="f"
+    EVENT MOVED_TO pid=653(mv) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="g"
+    EVENT DELETE pid=654(rm) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs/d name="g"
+    EVENT DELETE|ONDIR pid=655(rmdir) fd=-1
+        dfid_name: fsid=00000701:00000000 dir=/tmp/vc-measure.0V3qc1/mnt/xfs name="d"
     DONE
 
 === btrfs: filesystem mark on the top level, writes in the top level
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/btrfs
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8e753cbd:d29756ec -> ok
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/btrfs
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8ec5bd17:4f93a9c6 -> ok
     READY
-    EVENT CREATE|ONDIR pid=625(mkdir) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs name="d"
-    EVENT CREATE pid=624(bash) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=624(bash) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="f"
-    EVENT ATTRIB pid=626(chmod) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="f"
-    EVENT RENAME pid=627(mv) fd=-1
-        old: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="f"
-        new: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="g"
-    EVENT MOVED_FROM pid=627(mv) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="f"
-    EVENT MOVED_TO pid=627(mv) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="g"
-    EVENT DELETE pid=628(rm) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/d name="g"
-    EVENT DELETE|ONDIR pid=629(rmdir) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs name="d"
+    EVENT CREATE|ONDIR pid=665(mkdir) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs name="d"
+    EVENT CREATE pid=664(bash) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=664(bash) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="f"
+    EVENT ATTRIB pid=666(chmod) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="f"
+    EVENT RENAME pid=667(mv) fd=-1
+        old: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="f"
+        new: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="g"
+    EVENT MOVED_FROM pid=667(mv) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="f"
+    EVENT MOVED_TO pid=667(mv) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="g"
+    EVENT DELETE pid=668(rm) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/d name="g"
+    EVENT DELETE|ONDIR pid=669(rmdir) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs name="d"
     DONE
 
 === ext4: filesystem mark, writes through a bind mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/ext4
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/ext4-bind
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=cc86592b:20a05c36 -> ok
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/ext4
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/ext4-bind
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=fe7e7288:42a39892 -> ok
     READY
-    EVENT CREATE|ONDIR pid=640(mkdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
-    EVENT CREATE pid=639(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=639(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT ATTRIB pid=641(chmod) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT RENAME pid=642(mv) fd=-1
-        old: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-        new: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT MOVED_FROM pid=642(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MOVED_TO pid=642(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE pid=643(rm) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE|ONDIR pid=644(rmdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
+    EVENT CREATE|ONDIR pid=679(mkdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
+    EVENT CREATE pid=678(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=678(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT ATTRIB pid=680(chmod) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT RENAME pid=681(mv) fd=-1
+        old: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+        new: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT MOVED_FROM pid=681(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MOVED_TO pid=681(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE pid=682(rm) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE|ONDIR pid=683(rmdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
     DONE
 
 === ext4: filesystem mark, writes from another mount namespace
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/ext4
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/ext4
     writer: unshare -m bash -c 'ops () 
 { 
     mkdir "$1/d";
@@ -118,144 +118,171 @@ test: resolve a directory handle on sub: test result: ok. 1 passed; 0 failed; 0 
     mv "$1/d/f" "$1/d/g";
     rm "$1/d/g";
     rmdir "$1/d"
-}; ops /tmp/vc-measure.PYJgKw/mnt/ext4'
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=cc86592b:20a05c36 -> ok
+}; ops /tmp/vc-measure.0V3qc1/mnt/ext4'
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=fe7e7288:42a39892 -> ok
     READY
-    EVENT CREATE|ONDIR pid=656(mkdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
-    EVENT CREATE pid=655(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=655(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT ATTRIB pid=657(chmod) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT RENAME pid=658(mv) fd=-1
-        old: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-        new: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT MOVED_FROM pid=658(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MOVED_TO pid=658(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE pid=659(rm) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE|ONDIR pid=660(rmdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
+    EVENT CREATE|ONDIR pid=695(mkdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
+    EVENT CREATE pid=694(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=694(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT ATTRIB pid=696(chmod) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT RENAME pid=697(mv) fd=-1
+        old: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+        new: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT MOVED_FROM pid=697(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MOVED_TO pid=697(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE pid=698(rm) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE|ONDIR pid=699(rmdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
     DONE
 
 === ext4: filesystem mark, watcher in a private read-only namespace
-    probe: unshare -m --propagation private sh -c 'mount -o remount,bind,ro /tmp/vc-measure.PYJgKw/mnt/ext4 && exec "$0" "$@"' fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/ext4
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/ext4
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=cc86592b:20a05c36 -> ok
+    probe: unshare -m --propagation private sh -c 'mount -o remount,bind,ro /tmp/vc-measure.0V3qc1/mnt/ext4 && exec "$0" "$@"' fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/ext4
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/ext4
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/ext4 mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=fe7e7288:42a39892 -> ok
     READY
-    EVENT CREATE|ONDIR pid=671(mkdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
-    EVENT CREATE pid=670(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=670(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT ATTRIB pid=672(chmod) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT RENAME pid=673(mv) fd=-1
-        old: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-        new: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT MOVED_FROM pid=673(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
-    EVENT MOVED_TO pid=673(mv) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE pid=674(rm) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="g"
-    EVENT DELETE|ONDIR pid=675(rmdir) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4 name="d"
+    EVENT CREATE|ONDIR pid=710(mkdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
+    EVENT CREATE pid=709(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=709(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT ATTRIB pid=711(chmod) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT RENAME pid=712(mv) fd=-1
+        old: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+        new: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT MOVED_FROM pid=712(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
+    EVENT MOVED_TO pid=712(mv) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE pid=713(rm) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="g"
+    EVENT DELETE|ONDIR pid=714(rmdir) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4 name="d"
     DONE
 
 === ext4: mount mark (the C++ design), watcher in the host namespace (control)
-    probe:  fanotify-fid-probe --content-only --mount /tmp/vc-measure.PYJgKw/mnt/ext4
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/ext4
-    MARK mount /tmp/vc-measure.PYJgKw/mnt/ext4 mask=MODIFY|CLOSE_WRITE statfs_fsid=cc86592b:20a05c36 -> ok
+    probe:  fanotify-fid-probe --content-only --mount /tmp/vc-measure.0V3qc1/mnt/ext4
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/ext4
+    MARK mount /tmp/vc-measure.0V3qc1/mnt/ext4 mask=MODIFY|CLOSE_WRITE statfs_fsid=fe7e7288:42a39892 -> ok
     READY
-    EVENT MODIFY|CLOSE_WRITE pid=684(bash) fd=-1
-        dfid_name: fsid=cc86592b:20a05c36 dir=/tmp/vc-measure.PYJgKw/mnt/ext4/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=724(bash) fd=-1
+        dfid_name: fsid=fe7e7288:42a39892 dir=/tmp/vc-measure.0V3qc1/mnt/ext4/d name="f"
     DONE
 
 === ext4: mount mark (the C++ design), watcher in a private read-only namespace
-    probe: unshare -m --propagation private sh -c 'mount -o remount,bind,ro /tmp/vc-measure.PYJgKw/mnt/ext4 && exec "$0" "$@"' fanotify-fid-probe --content-only --mount /tmp/vc-measure.PYJgKw/mnt/ext4
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/ext4
-    MARK mount /tmp/vc-measure.PYJgKw/mnt/ext4 mask=MODIFY|CLOSE_WRITE statfs_fsid=cc86592b:20a05c36 -> ok
+    probe: unshare -m --propagation private sh -c 'mount -o remount,bind,ro /tmp/vc-measure.0V3qc1/mnt/ext4 && exec "$0" "$@"' fanotify-fid-probe --content-only --mount /tmp/vc-measure.0V3qc1/mnt/ext4
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/ext4
+    MARK mount /tmp/vc-measure.0V3qc1/mnt/ext4 mask=MODIFY|CLOSE_WRITE statfs_fsid=fe7e7288:42a39892 -> ok
     READY
     DONE
 
 === btrfs: filesystem mark on the top level, writes in a subvolume through the top-level mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/btrfs/sub
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8e753cbd:d29756ec -> ok
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/btrfs/sub
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8ec5bd17:4f93a9c6 -> ok
     READY
-    EVENT CREATE|ONDIR pid=714(mkdir) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub name="d"
-    EVENT CREATE pid=713(bash) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=713(bash) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT ATTRIB pid=715(chmod) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT RENAME pid=716(mv) fd=-1
-        old: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-        new: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="g"
-    EVENT MOVED_FROM pid=716(mv) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT MOVED_TO pid=716(mv) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="g"
-    EVENT DELETE pid=717(rm) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="g"
-    EVENT DELETE|ONDIR pid=718(rmdir) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub name="d"
+    EVENT CREATE|ONDIR pid=754(mkdir) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub name="d"
+    EVENT CREATE pid=753(bash) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=753(bash) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT ATTRIB pid=755(chmod) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT RENAME pid=756(mv) fd=-1
+        old: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+        new: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="g"
+    EVENT MOVED_FROM pid=756(mv) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT MOVED_TO pid=756(mv) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="g"
+    EVENT DELETE pid=757(rm) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="g"
+    EVENT DELETE|ONDIR pid=758(rmdir) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub name="d"
     DONE
 
 === btrfs: filesystem mark on the top level, writes through the subvolume's own mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/sub
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8e753cbd:d29756ec -> ok
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/sub
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8ec5bd17:4f93a9c6 -> ok
     READY
-    EVENT CREATE|ONDIR pid=728(mkdir) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub name="d"
-    EVENT CREATE pid=727(bash) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT MODIFY|CLOSE_WRITE pid=727(bash) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT ATTRIB pid=729(chmod) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT RENAME pid=730(mv) fd=-1
-        old: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-        new: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="g"
-    EVENT MOVED_FROM pid=730(mv) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="f"
-    EVENT MOVED_TO pid=730(mv) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="g"
-    EVENT DELETE pid=731(rm) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub/d name="g"
-    EVENT DELETE|ONDIR pid=732(rmdir) fd=-1
-        dfid_name: fsid=8e753cbd:d29756ec dir=/tmp/vc-measure.PYJgKw/mnt/btrfs/sub name="d"
+    EVENT CREATE|ONDIR pid=768(mkdir) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub name="d"
+    EVENT CREATE pid=767(bash) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=767(bash) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT ATTRIB pid=769(chmod) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT RENAME pid=770(mv) fd=-1
+        old: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+        new: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="g"
+    EVENT MOVED_FROM pid=770(mv) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="f"
+    EVENT MOVED_TO pid=770(mv) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="g"
+    EVENT DELETE pid=771(rm) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub/d name="g"
+    EVENT DELETE|ONDIR pid=772(rmdir) fd=-1
+        dfid_name: fsid=8ec5bd17:4f93a9c6 dir=/tmp/vc-measure.0V3qc1/mnt/btrfs/sub name="d"
     DONE
 
 === btrfs: filesystem mark on the subvolume's own mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/sub
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/sub
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/sub mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8e753cbd:d29757e9 -> EXDEV(18)
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/sub
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/sub
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/sub mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8ec5bd17:4f93a8c3 -> EXDEV(18)
     NO MARKS
 
 === btrfs: filesystem mark on a subvolume path under the top-level mount
-    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs/sub
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/btrfs/sub
-    MARK filesystem /tmp/vc-measure.PYJgKw/mnt/btrfs/sub mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8e753cbd:d29757e9 -> EXDEV(18)
+    probe:  fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs/sub
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/btrfs/sub
+    MARK filesystem /tmp/vc-measure.0V3qc1/mnt/btrfs/sub mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8ec5bd17:4f93a8c3 -> EXDEV(18)
     NO MARKS
 
 === btrfs: mount mark with every event on the subvolume's own mount
-    probe:  fanotify-fid-probe --mount /tmp/vc-measure.PYJgKw/mnt/sub
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/sub
-    MARK mount /tmp/vc-measure.PYJgKw/mnt/sub mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8e753cbd:d29757e9 -> EINVAL(22)
+    probe:  fanotify-fid-probe --mount /tmp/vc-measure.0V3qc1/mnt/sub
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/sub
+    MARK mount /tmp/vc-measure.0V3qc1/mnt/sub mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=8ec5bd17:4f93a8c3 -> EINVAL(22)
     NO MARKS
 
 === btrfs: mount mark, MODIFY and CLOSE_WRITE only, on the subvolume's own mount
-    probe:  fanotify-fid-probe --content-only --mount /tmp/vc-measure.PYJgKw/mnt/sub
-    writer: ops /tmp/vc-measure.PYJgKw/mnt/sub
-    MARK mount /tmp/vc-measure.PYJgKw/mnt/sub mask=MODIFY|CLOSE_WRITE statfs_fsid=8e753cbd:d29757e9 -> EXDEV(18)
+    probe:  fanotify-fid-probe --content-only --mount /tmp/vc-measure.0V3qc1/mnt/sub
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/sub
+    MARK mount /tmp/vc-measure.0V3qc1/mnt/sub mask=MODIFY|CLOSE_WRITE statfs_fsid=8ec5bd17:4f93a8c3 -> EXDEV(18)
     NO MARKS
+
+=== btrfs, Fedora layout: watcher mounts the top level read-only in its own namespace, writes through home
+    probe: unshare -m --propagation private sh -c 'mkdir -p /tmp/vc-measure.0V3qc1/top && mount -o ro,subvolid=5 /dev/loop3 /tmp/vc-measure.0V3qc1/top     && findmnt -no TARGET,OPTIONS /tmp/vc-measure.0V3qc1/top && exec "$0" "$@"' fanotify-fid-probe --filesystem /tmp/vc-measure.0V3qc1/top
+    writer: ops /tmp/vc-measure.0V3qc1/mnt/fhome
+    /tmp/vc-measure.0V3qc1/top ro,relatime,ssd,discard=async,space_cache=v2,subvolid=5,subvol=/
+    MARK filesystem /tmp/vc-measure.0V3qc1/top mask=MODIFY|ATTRIB|CLOSE_WRITE|MOVED_FROM|MOVED_TO|CREATE|DELETE|RENAME|ONDIR statfs_fsid=d758ef18:311d2d3d -> ok
+    READY
+    EVENT CREATE|ONDIR pid=815(mkdir) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home name="d"
+    EVENT CREATE pid=814(bash) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="f"
+    EVENT MODIFY|CLOSE_WRITE pid=814(bash) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="f"
+    EVENT ATTRIB pid=816(chmod) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="f"
+    EVENT RENAME pid=817(mv) fd=-1
+        old: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="f"
+        new: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="g"
+    EVENT MOVED_FROM pid=817(mv) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="f"
+    EVENT MOVED_TO pid=817(mv) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="g"
+    EVENT DELETE pid=818(rm) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home/d name="g"
+    EVENT DELETE|ONDIR pid=819(rmdir) fd=-1
+        dfid_name: fsid=d758ef18:311d2d3d dir=/tmp/vc-measure.0V3qc1/top/home name="d"
+    DONE

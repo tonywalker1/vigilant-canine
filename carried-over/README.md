@@ -33,9 +33,10 @@ more:
 - `Documentation=` points at `github.com/tony/vigilant-canine`, not this repository.
 - `CAP_AUDIT_READ` and `Wants=auditd.service` belong to the audit monitor, which is gone. The sensor needs `CAP_BPF`
   and `CAP_PERFMON` instead (see `docs/architecture.md`).
-- `SystemCallFilter=~@privileged` denies `bpf`, `fanotify_init`, `fanotify_mark` and `open_by_handle_at` (measured
-  with `systemd-analyze syscall-filter @privileged`, systemd 257). The unit adds back only the two fanotify calls, so
-  file-handle resolution would fail; `bpf` and `perf_event_open` must be allowed as well.
+- `SystemCallFilter=~@privileged` denies `bpf`, `fanotify_init`, `fanotify_mark` and `open_by_handle_at` (measured with
+  `systemd-analyze syscall-filter @privileged`, systemd 257). The unit adds back only the two fanotify calls, so
+  file-handle resolution would fail; `bpf` and `perf_event_open` must be allowed as well, and `@mount`, since the sensor
+  mounts each btrfs top level itself (`docs/architecture.md`, "File integrity").
 
 Not carried over, and readable at `cpp-final` if wanted: the retention policy and NOCOW reasoning
 (`docs/plans/database-retention.md`, `docs/plans/cow-friendly-databases.md`), battery-aware scan pacing

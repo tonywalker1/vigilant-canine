@@ -10,6 +10,9 @@
 #   3. On btrfs, can a filesystem mark go on a mounted subvolume (the Fedora layout: subvolumes, not the top level,
 #      mounted at / and /home)? If not, does a mark on the top level see writes made through a subvolume's own mount?
 #   4. What fsid does an event carry for a write in a subvolume, compared with statfs on the paths involved?
+#   5. The decided approach (2026-12-07), on a Fedora-style layout where only subvolumes are mounted: does a watcher
+#      that mounts the top level read-only in its own namespace, and marks that, see writes through the host's
+#      read-write subvolume mount?
 set -u
 probe=$1
 tests=$2  # the probe's test binary, for the tests that need root
@@ -48,13 +51,14 @@ run_case() {
 echo "kernel: $(uname -r)"
 set -e  # setup: stop at the first failure
 modprobe -q loop; modprobe -q xfs; modprobe -q btrfs
-for fs in ext4 xfs btrfs; do
+for fs in ext4 xfs btrfs fedora; do
     truncate -s 512M "$work/$fs.img"
     mkdir -p "$m/$fs"
 done
 mkfs.ext4 -q -F "$work/ext4.img"
 mkfs.xfs -q "$work/xfs.img"
 mkfs.btrfs -q "$work/btrfs.img"
+mkfs.btrfs -q "$work/fedora.img"
 mount -o loop "$work/ext4.img" $m/ext4
 mount -o loop "$work/xfs.img" $m/xfs
 mount -o loop "$work/btrfs.img" $m/btrfs
@@ -62,6 +66,11 @@ btrfs -q subvolume create $m/btrfs/sub
 mkdir -p $m/sub $m/ext4-bind
 mount -o subvol=sub "$(findmnt -no SOURCE $m/btrfs)" $m/sub
 mount --bind $m/ext4 $m/ext4-bind
+# Fedora's layout: subvolumes root and home, the top level never mounted. Build it through a mount that is then removed.
+fedora=$(losetup -f --show "$work/fedora.img")
+mount "$fedora" $m/fedora && btrfs -q subvolume create $m/fedora/root && btrfs -q subvolume create $m/fedora/home
+umount $m/fedora
+mkdir -p $m/fhome && mount -o subvol=home "$fedora" $m/fhome
 echo "statfs fsid: ext4 $(stat -f -c %i $m/ext4)  xfs $(stat -f -c %i $m/xfs)" \
      " btrfs-top $(stat -f -c %i $m/btrfs)  btrfs-sub $(stat -f -c %i $m/sub)"
 
@@ -106,3 +115,9 @@ run_case "btrfs: mount mark with every event on the subvolume's own mount" "" "-
     "ops $m/sub"
 run_case "btrfs: mount mark, MODIFY and CLOSE_WRITE only, on the subvolume's own mount" "" \
     "--content-only --mount $m/sub" "ops $m/sub"
+
+# 5. The decided approach.
+toplevel="unshare -m --propagation private sh -c 'mkdir -p $work/top && mount -o ro,subvolid=5 $fedora $work/top \
+    && findmnt -no TARGET,OPTIONS $work/top && exec \"\$0\" \"\$@\"'"
+run_case "btrfs, Fedora layout: watcher mounts the top level read-only in its own namespace, writes through home" \
+    "$toplevel" "--filesystem $work/top" "ops $m/fhome"
