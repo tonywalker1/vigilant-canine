@@ -10,7 +10,7 @@ pub use parse::{DirEntry, EntryName, EntryRole, Event, EventMask, Events, FileHa
 
 use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -123,6 +123,29 @@ impl Group {
         }
         Ok(events(&buf.as_mut_bytes()[..n as usize]))
     }
+}
+
+impl AsFd for Group {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.fd.as_fd()
+    }
+}
+
+/// The fsid that events from the filesystem holding `path` carry: `statfs`'s `f_fsid`, which is what fanotify reports.
+pub fn fsid_of(path: &Path) -> io::Result<Fsid> {
+    let c = CString::new(path.as_os_str().as_bytes()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let mut st = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: c is a NUL-terminated string and st a writable statfs, both outliving the call.
+    if unsafe { libc::statfs(c.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: statfs returned 0, so it filled st.
+    let st = unsafe { st.assume_init() };
+    // SAFETY: fsid_t is `#[repr(C)] struct { int __val[2]; }`, whose field the libc crate keeps private; transmute
+    // checks the sizes match, and every bit pattern is a valid [i32; 2].
+    Ok(Fsid(unsafe {
+        std::mem::transmute::<libc::fsid_t, [i32; 2]>(st.f_fsid)
+    }))
 }
 
 /// A read buffer aligned for `struct fanotify_event_metadata`, sized well above the kernel's minimum.

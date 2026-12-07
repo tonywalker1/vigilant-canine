@@ -5,4 +5,10 @@
 //! virtme-ng VM.
 
 pub mod broker_link;
+pub mod config;
+pub mod dirs;
 pub mod fanotify;
+pub mod filter;
+pub mod log;
+pub mod sensor;
+pub mod watch;

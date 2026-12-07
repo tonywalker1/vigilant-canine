@@ -88,6 +88,12 @@ impl Channel {
         Ok(sockopt::set_socket_timeout(&self.fd, sockopt::Timeout::Recv, timeout)?)
     }
 
+    /// Bounds how long `send` waits for room in the receiver's queue; `None` waits for ever. A send that times out
+    /// fails with `WouldBlock`.
+    pub fn set_send_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
+        Ok(sockopt::set_socket_timeout(&self.fd, sockopt::Timeout::Send, timeout)?)
+    }
+
     pub fn send<T: Serialize>(&self, msg: &T) -> Result<(), ChannelError> {
         let bytes = encode(msg)?;
         let n = send(&self.fd, &bytes, SendFlags::NOSIGNAL)?;
@@ -208,6 +214,19 @@ mod tests {
             b.recv::<BrokerCommand>().unwrap(),
             Some(BrokerCommand::Reload),
             "the next packet is intact"
+        );
+    }
+
+    #[test]
+    fn a_send_to_a_receiver_that_does_not_read_times_out() {
+        let (a, _b) = Channel::pair().unwrap();
+        a.set_send_timeout(Some(std::time::Duration::from_millis(50))).unwrap();
+        let err = (0..100_000)
+            .find_map(|_| a.send(&BrokerCommand::Rescan).err())
+            .expect("the queue fills");
+        assert!(
+            matches!(err, ChannelError::Io(ref e) if e.kind() == io::ErrorKind::WouldBlock),
+            "{err:?}"
         );
     }
 
