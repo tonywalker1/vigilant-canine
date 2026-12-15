@@ -1,0 +1,14 @@
+/* -*- mode: js; js-indent-level: 4; indent-tabs-mode: nil -*- */
+
+// The distribution's administrators read and acknowledge this computer's security alerts without a prompt, so the
+// notifier in an administrator's session can show what an alert says (decided 2026-12-14). Anyone else falls
+// through to the actions' defaults, an administrator's password. The groups are those that hold sudo: `sudo` on
+// Debian and Ubuntu, `wheel` on Fedora and openSUSE. Only a local, active session qualifies, as polkit's own
+// defaults have it. Installed to /usr/share/polkit-1/rules.d/.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("io.github.tonywalker1.VigilantCanine1.") === 0 &&
+        subject.local && subject.active &&
+        (subject.isInGroup("sudo") || subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

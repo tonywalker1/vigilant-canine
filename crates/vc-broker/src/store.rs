@@ -131,11 +131,27 @@ impl Store {
 
     /// The newest alerts first, at most `limit` of them.
     pub fn recent(&self, limit: u32) -> Result<Vec<StoredAlert>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, severity, category, source, path, summary, acknowledged, created_at
-             FROM alerts ORDER BY id DESC LIMIT ?1",
-        )?;
-        let rows = stmt.query_map(params![limit], |r| {
+        self.select("ORDER BY id DESC LIMIT ?1", params![limit])
+    }
+
+    pub fn get(&self, id: i64) -> Result<Option<StoredAlert>, StoreError> {
+        Ok(self.select("WHERE id = ?1", params![id])?.pop())
+    }
+
+    /// Marks an alert acknowledged; false if there is no such alert. Acknowledging twice is not an error.
+    pub fn acknowledge(&self, id: i64) -> Result<bool, StoreError> {
+        Ok(self
+            .conn
+            .execute("UPDATE alerts SET acknowledged = 1 WHERE id = ?1", params![id])?
+            == 1)
+    }
+
+    /// `rest` is a constant fragment of SQL; values go in `args`, never into it.
+    fn select(&self, rest: &'static str, args: impl rusqlite::Params) -> Result<Vec<StoredAlert>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, severity, category, source, path, summary, acknowledged, created_at FROM alerts {rest}"
+        ))?;
+        let rows = stmt.query_map(args, |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
@@ -192,6 +208,18 @@ mod tests {
         assert_eq!(got[1].alert, alert(Some(b"/etc/a"), "one"));
         assert!(!got[0].acknowledged);
         assert!(got[0].created_at.ends_with('Z'), "{}", got[0].created_at);
+    }
+
+    #[test]
+    fn an_alert_is_fetched_and_acknowledged_by_id() {
+        let s = Store::in_memory().unwrap();
+        let id = s.record(&alert(Some(b"/etc/a"), "one")).unwrap();
+        assert_eq!(s.get(id).unwrap().unwrap().alert.summary, "one");
+        assert_eq!(s.get(id + 1).unwrap(), None);
+        assert!(s.acknowledge(id).unwrap());
+        assert!(s.acknowledge(id).unwrap(), "twice is not an error");
+        assert!(!s.acknowledge(id + 1).unwrap(), "no such alert");
+        assert!(s.get(id).unwrap().unwrap().acknowledged);
     }
 
     #[test]
