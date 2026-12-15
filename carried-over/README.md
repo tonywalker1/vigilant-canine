@@ -1,13 +1,14 @@
 # Carried over from the C++ tree
 
-What the C++ implementation got right enough to keep, removed from its code and parked here as data until the Rust
-crate that owns it absorbs it. Each file is deleted in the commit that absorbs it; when this directory is empty, it
-goes too. The C++ tree itself is at the tag `cpp-final`; `git show cpp-final:<path>` reads any file from it.
+What the C++ implementation got right enough to keep, removed from its code and parked here as data until the Rust crate
+that owns it absorbs it. Each file, or each part of one (a table of `schema.sql`), is removed in the commit that absorbs
+it; when this directory is empty, it goes too. The C++ tree itself is at the tag `cpp-final`; `git show
+cpp-final:<path>` reads any file from it.
 
 | File                                  | Goes to        | Known defects to fix on the way in                         |
 |---------------------------------------|----------------|------------------------------------------------------------|
 | `journal-rules.toml`                  | broker         | Most rules match forgeable fields; see below               |
-| `schema.sql`                          | broker         | Has an `audit_events` table, which the rewrite does not    |
+| `schema.sql`                          | broker         | `audit_events` goes; paths as BLOB (`alerts` has moved)    |
 | `config/*.toml.example`               | broker, sensor | Describe C++ options, the `[audit]` section included       |
 | `systemd/vigilant-canined.service.in` | sensor         | See below                                                  |
 | `systemd/tmpfiles.conf`               | sensor, broker | Directories owned by root; the broker runs as its own user |

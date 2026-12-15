@@ -1,0 +1,11 @@
+[package]
+name = "vc-log"
+version = "0.0.0"
+description = "Logging to stderr with sd-daemon priority prefixes, for the processes systemd starts"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

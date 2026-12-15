@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use vc_log::log;
 use vc_sensor::config::{self, Config};
-use vc_sensor::log;
 use vc_sensor::sensor::Sensor;
 
 fn main() -> ExitCode {

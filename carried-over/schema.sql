@@ -29,24 +29,6 @@ CREATE TABLE IF NOT EXISTS baselines (
 CREATE INDEX IF NOT EXISTS idx_baselines_path ON baselines(path);
 CREATE INDEX IF NOT EXISTS idx_baselines_source ON baselines(source);
 
--- Security alerts
--- RETENTION: Default 90 days (configurable via retention.alert_days)
-CREATE TABLE IF NOT EXISTS alerts (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    severity    TEXT NOT NULL,           -- 'info', 'warning', 'critical'
-    category    TEXT NOT NULL,           -- 'file_integrity', 'suspicious_log', etc.
-    path        TEXT,                    -- Optional: file path associated with alert
-    summary     TEXT NOT NULL,
-    details     TEXT,                    -- Optional: additional context (JSON)
-    source      TEXT NOT NULL,           -- 'fanotify', 'journal', 'audit'
-    acknowledged INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_alerts_severity ON alerts(severity);
-CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at);
-CREATE INDEX IF NOT EXISTS idx_alerts_path ON alerts(path);
-
 -- Baseline scan history
 -- RETENTION: Default 90 days (configurable via retention.scan_days)
 CREATE TABLE IF NOT EXISTS scans (

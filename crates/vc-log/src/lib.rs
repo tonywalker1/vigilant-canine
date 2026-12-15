@@ -22,6 +22,6 @@ pub fn write(level: Level, args: fmt::Arguments<'_>) {
 #[macro_export]
 macro_rules! log {
     ($level:ident, $($arg:tt)*) => {
-        $crate::log::write($crate::log::Level::$level, format_args!($($arg)*))
+        $crate::write($crate::Level::$level, format_args!($($arg)*))
     };
 }
