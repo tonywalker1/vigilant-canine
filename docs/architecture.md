@@ -130,16 +130,35 @@ Runs as a dedicated system user with a `StateDirectory` and membership in `syste
 - **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a
   laptop that was asleep or away catches up when it returns.
 
-**Its inputs run on threads** (decided, 2026-12-07): one per input — the sensor link now, D-Bus, the journal and the
-hub client as they arrive — each passing what it receives over a channel to the one thread that owns the SQLite
-connection. Every library involved has a blocking interface (`rusqlite`, `zbus::blocking`, `rustls` over a
-`TcpStream`, `sd-journal`), so the broker needs no async runtime, and a stack read under `gdb` or `strace` says what
-each thread is waiting on. Rejected: `tokio` (a large dependency tree in a security daemon, with the synchronous parts
-bridged into it regardless) and `smol` (the same shape with less around it for TLS and timers).
+**Its inputs run on threads** (decided, 2026-12-07): one per input — the sensor link now, D-Bus, the journal and the hub
+client as they arrive — each passing what it receives over a channel to the one thread that owns the SQLite connection.
+The libraries have blocking interfaces (`rusqlite`, `rustls` over a `TcpStream`, `sd-journal`), except zbus, whose 6.x
+API is async only; its thread stays inside `zbus::block_on`, which runs zbus's own small runtime on that thread, and a
+method's round trip to the store thread runs on that runtime's blocking pool. So the broker has no general async
+runtime, and a stack read under `gdb` or `strace` says what each thread is waiting on. Rejected: `tokio` (a large
+dependency tree in a security daemon, with the synchronous parts bridged into it regardless) and `smol` (the same shape
+with less around it for TLS and timers).
 
 The broker connects to the sensor and believes the socket only if `SO_PEERCRED` says root holds it. A sensor that has
 not started, or has restarted, is waited for with a backoff from half a second to thirty. In this first slice each
 change the sensor sends is stored as one alert; rules and deduplication come with step 2.
+
+**The local API** (built 2026-12-14): `ListAlerts(u limit)`, `GetAlert(x id)` and `Acknowledge(x id)` on
+`/io/github/tonywalker1/VigilantCanine1`, each guarded by a polkit action (`...VigilantCanine1.read`,
+`...acknowledge`), and the signal `AlertRaised(x id, s severity)`. An alert crosses the bus as `(xsssaysbs)`, its path
+as bytes, since a D-Bus string must be UTF-8. polkit is asked with the caller's unique bus name as the subject, may
+prompt only if the caller's message allows interactive authorisation, and a broker that cannot reach polkit refuses.
+Two decisions (2026-12-14):
+
+- **Administrators read and acknowledge without a prompt; everyone else is asked for an administrator's password.**
+  A polkit rule grants the groups that hold sudo (`sudo`, `wheel`) in a local, active session; the actions' defaults
+  are `auth_admin_keep`. An alert can name a file in any user's home, so reading alerts is not every user's business,
+  and a prompt on every read would make the notifier useless. Rejected: any active user (every person at the console
+  sees every alert) and always prompting (every notification a password dialog). The cost: a household member who is
+  not an administrator sees no alert text without an administrator's password.
+- **`AlertRaised` carries the id and severity only.** A signal reaches every listener the bus policy admits before
+  polkit is asked anything, so what an alert says is fetched with `GetAlert`. Rejected: the summary in the signal,
+  which would hand every local user every alert's text, paths included.
 
 ### vigilant-canine-hub — the household view (separate process decided, 2026-12-06; details open)
 
@@ -442,6 +461,8 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-07 | Sensor and broker talk over `SOCK_SEQPACKET` with `postcard` messages; peer checked.    |
 | 2026-12-07 | The sensor filters to the configured paths; the broker sees nothing else.               |
 | 2026-12-07 | The broker runs each input on its own thread, joined by channels; no async runtime.     |
+| 2026-12-14 | polkit: administrators read and acknowledge alerts unprompted; others need admin auth.  |
+| 2026-12-14 | `AlertRaised` carries only an alert's id and severity; its text needs `GetAlert`.       |
 
 ## Open decisions
 

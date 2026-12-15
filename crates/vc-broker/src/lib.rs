@@ -6,5 +6,7 @@
 
 pub mod alert;
 pub mod config;
+pub mod dbus;
 pub mod sensor_link;
+pub mod service;
 pub mod store;

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  The broker's polkit actions (crates/vc-broker/src/dbus.rs). An alert can name a file in any user's home, so
+  reading alerts is an administrator's business: the defaults ask for an administrator's password, and
+  io.github.tonywalker1.VigilantCanine1.rules lets the distribution's administrators through without one
+  (decided 2026-12-14). Installed to /usr/share/polkit-1/actions/.
+-->
+<policyconfig>
+  <vendor>Vigilant Canine</vendor>
+  <vendor_url>https://github.com/tonywalker1/vigilant-canine</vendor_url>
+
+  <action id="io.github.tonywalker1.VigilantCanine1.read">
+    <description>Read this computer's security alerts</description>
+    <message>Authentication is required to read this computer's security alerts</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <action id="io.github.tonywalker1.VigilantCanine1.acknowledge">
+    <description>Acknowledge this computer's security alerts</description>
+    <message>Authentication is required to acknowledge this computer's security alerts</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

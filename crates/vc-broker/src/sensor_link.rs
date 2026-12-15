@@ -12,6 +12,8 @@ use std::time::Duration;
 use vc_log::log;
 use vc_proto::{BrokerCommand, Channel, ChannelError, PROTOCOL_VERSION, Peer, SensorMessage};
 
+use crate::service::Input;
+
 /// The user the sensor runs as.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SensorUid(pub u32);
@@ -81,7 +83,7 @@ pub fn connect(socket: &Path, sensor: SensorUid) -> Result<Channel, LinkError> {
 
 /// Passes on what the sensor sends until the connection ends, and says why it ended; `None` if the receiver of
 /// `out` has gone, which means the broker is shutting down.
-fn relay(channel: &Channel, out: &Sender<SensorMessage>) -> Option<LinkError> {
+fn relay(channel: &Channel, out: &Sender<Input>) -> Option<LinkError> {
     loop {
         let msg = match channel.recv::<SensorMessage>() {
             Ok(Some(SensorMessage::Hello { .. })) => return Some(LinkError::HelloTwice),
@@ -89,12 +91,12 @@ fn relay(channel: &Channel, out: &Sender<SensorMessage>) -> Option<LinkError> {
             Ok(None) => return Some(LinkError::Closed),
             Err(e) => return Some(LinkError::Channel(e)),
         };
-        out.send(msg).ok()?;
+        out.send(Input::Sensor(msg)).ok()?;
     }
 }
 
 /// Keeps a connection to the sensor for as long as `out` has a receiver, reconnecting whenever it is lost.
-pub fn run(socket: &Path, sensor: SensorUid, out: &Sender<SensorMessage>) {
+pub fn run(socket: &Path, sensor: SensorUid, out: &Sender<Input>) {
     let mut retry = FIRST_RETRY;
     let mut reported = false;
     loop {
@@ -155,6 +157,13 @@ mod tests {
         })
     }
 
+    fn next(rx: &mpsc::Receiver<Input>) -> SensorMessage {
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            Input::Sensor(m) => m,
+            other => panic!("not from the sensor: {other:?}"),
+        }
+    }
+
     /// The sensor's side of one connection: expects Hello, answers with `version`, then sends `then`.
     fn serve(listener: &Listener, version: u16, then: &[SensorMessage]) -> Channel {
         let ch = listener.accept().unwrap();
@@ -212,12 +221,12 @@ mod tests {
 
         let listener = Listener::bind(&path, 0o600).unwrap();
         let first = serve(&listener, PROTOCOL_VERSION, &[change("/etc/one")]);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), change("/etc/one"));
+        assert_eq!(next(&rx), change("/etc/one"));
         drop(first);
         drop(listener); // the sensor stops ...
 
         let listener = Listener::bind(&path, 0o600).unwrap(); // ... and starts again
         let _second = serve(&listener, PROTOCOL_VERSION, &[change("/etc/two")]);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), change("/etc/two"));
+        assert_eq!(next(&rx), change("/etc/two"));
     }
 }
