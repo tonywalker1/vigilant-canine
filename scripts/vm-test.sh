@@ -28,7 +28,10 @@ list=$root/target/vm-tests.list
 printf '%s\n' "${tests[@]}" > "$list"
 # A guest that never reaches its script (as when the test list overflowed the kernel command line) waits for ever;
 # bound it, with --foreground so vng keeps the terminal it insists on.
-vng=(timeout --foreground 900 vng --run --user root --memory 2G --busybox "$cache/usr/bin/busybox"
+# --disable-microvm: on Debian's 6.12.121 kernel the guest stops at "ACPI: Core revision" on qemu's microvm machine
+# and never reaches its script; on the standard machine it boots in seconds (measured 2026-12-14; 6.12.118 booted on
+# microvm). The cost is a second or two of boot.
+vng=(timeout --foreground 900 vng --run --disable-microvm --user root --memory 2G --busybox "$cache/usr/bin/busybox"
      --exec "$root/scripts/vm-guest.sh $list")
 export PATH=$PATH:/usr/sbin:/sbin  # mkfs.* live in /usr/sbin, not on a user's PATH on Debian; the VM inherits it
 log=$(mktemp)
@@ -37,7 +40,8 @@ if [[ -t 0 ]]; then
     "${vng[@]}" | tee "$log"
 else
     # vng refuses to start without a terminal ("not a valid pts"); script(1) gives it one in a Claude session or CI.
-    script -qefc "$(printf '%q ' "${vng[@]}")" /dev/null | tr -d '\r' | tee "$log"
+    # sed -u, not tr: tr buffers into a pipe, so a run killed by the timeout left nothing in the log.
+    script -qefc "$(printf '%q ' "${vng[@]}")" /dev/null | sed -u 's/\r$//' | tee "$log"
 fi
 # vng's own exit status does not carry the guest's, so the guest's last line does.
 tail -n 1 "$log" | grep -qx 'VM TESTS: PASS'
