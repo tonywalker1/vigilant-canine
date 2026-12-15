@@ -91,15 +91,25 @@ impl fmt::Display for CodecError {
 impl std::error::Error for CodecError {}
 
 pub fn encode<T: Serialize>(msg: &T) -> Result<Vec<u8>, CodecError> {
+    encode_bounded(msg, MAX_MESSAGE)
+}
+
+pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecError> {
+    decode_bounded(bytes, MAX_MESSAGE)
+}
+
+/// `encode` for a link whose messages may be up to `max` bytes.
+pub fn encode_bounded<T: Serialize>(msg: &T, max: usize) -> Result<Vec<u8>, CodecError> {
     let bytes = postcard::to_allocvec(msg).map_err(|e| CodecError::Malformed(e.to_string()))?;
-    if bytes.len() > MAX_MESSAGE {
+    if bytes.len() > max {
         return Err(CodecError::TooLarge(bytes.len()));
     }
     Ok(bytes)
 }
 
-pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CodecError> {
-    if bytes.len() > MAX_MESSAGE {
+/// `decode` for a link whose messages may be up to `max` bytes.
+pub fn decode_bounded<T: DeserializeOwned>(bytes: &[u8], max: usize) -> Result<T, CodecError> {
+    if bytes.len() > max {
         return Err(CodecError::TooLarge(bytes.len()));
     }
     let (msg, rest) = postcard::take_from_bytes(bytes).map_err(|e| CodecError::Malformed(e.to_string()))?;
