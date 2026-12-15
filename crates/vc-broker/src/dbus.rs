@@ -16,7 +16,6 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 
-use zbus::connection::Builder;
 use zbus::message::{Flags, Header};
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, Variant, fdo, interface, proxy};
@@ -25,30 +24,19 @@ use crate::alert::Severity;
 use crate::service::{Input, Query, QueryFailed, Reply};
 use crate::store::StoredAlert;
 
-pub const NAME: &str = "io.github.tonywalker1.VigilantCanine1";
-pub const PATH: &str = "/io/github/tonywalker1/VigilantCanine1";
-pub const READ: &str = "io.github.tonywalker1.VigilantCanine1.read";
-pub const ACKNOWLEDGE: &str = "io.github.tonywalker1.VigilantCanine1.acknowledge";
-
-/// The most alerts one `ListAlerts` reply carries, whatever the caller asks for.
-pub const LIST_LIMIT: u32 = 1000;
-
-/// One alert as it crosses the bus, D-Bus signature `(xsssaysbs)`: id, severity, category, source, path, summary,
-/// acknowledged, created_at. The path is bytes (`ay`), since a D-Bus string must be UTF-8 and a Linux path need not
-/// be; it is empty when the change could not be located, which a real path, being absolute, never is.
-pub type WireAlert = (i64, String, String, String, Vec<u8>, String, bool, String);
+pub use vc_api::{ACKNOWLEDGE, Bus, LIST_LIMIT, NAME, PATH, READ, WireAlert};
 
 fn wire(a: StoredAlert) -> WireAlert {
-    (
-        a.id,
-        a.alert.severity.as_str().to_owned(),
-        a.alert.category.as_str().to_owned(),
-        a.alert.source.as_str().to_owned(),
-        a.alert.path.unwrap_or_default(),
-        a.alert.summary,
-        a.acknowledged,
-        a.created_at,
-    )
+    WireAlert {
+        id: a.id,
+        severity: a.alert.severity.as_str().to_owned(),
+        category: a.alert.category.as_str().to_owned(),
+        source: a.alert.source.as_str().to_owned(),
+        path: a.alert.path.unwrap_or_default(),
+        summary: a.alert.summary,
+        acknowledged: a.acknowledged,
+        created_at: a.created_at,
+    }
 }
 
 #[proxy(
@@ -182,23 +170,19 @@ impl Alerts {
     async fn alert_raised(emitter: &SignalEmitter<'_>, id: i64, severity: &str) -> zbus::Result<()>;
 }
 
-/// Which bus to serve on: the system bus in use, a given address in tests.
-#[derive(Clone, Debug)]
-pub enum Bus {
-    System,
-    Address(String),
-}
-
 /// Runs the D-Bus side on the calling thread, for ever: connects, takes the name, serves the object, then hands a
 /// handle to the connection to `ready`, which the store thread uses to emit `AlertRaised`. A failure to connect or to
 /// take the name goes to `ready` instead, and the call returns.
 pub fn run(bus: Bus, input: Sender<Input>, ready: Sender<zbus::Result<Connection>>) {
     zbus::block_on(async move {
-        let builder = match bus {
-            Bus::System => Builder::system(),
-            Bus::Address(a) => Builder::address(a.as_str()),
-        };
-        match builder.name(NAME).serve_at(PATH, Alerts::new(input)).build().await {
+        // Never hand the name to a second broker, nor take it from a running one: whichever started first keeps it,
+        // and the other fails to start.
+        let builder = bus
+            .builder()
+            .name(NAME)
+            .allow_name_replacements(false)
+            .replace_existing_names(false);
+        match builder.serve_at(PATH, Alerts::new(input)).build().await {
             Ok(conn) => {
                 let _ = ready.send(Ok(conn));
                 std::future::pending::<()>().await

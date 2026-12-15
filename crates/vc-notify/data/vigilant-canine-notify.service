@@ -1,0 +1,32 @@
+# The per-session notifier (crates/vc-notify). A user unit, installed to /usr/lib/systemd/user/ and enabled for every
+# user by the package's preset, so it runs inside each graphical session, where the notification server is.
+#
+# Sandboxed with only the settings a user manager applies without user namespaces: the others (ProtectSystem=,
+# PrivateTmp=, ProtectHome=) turn on PrivateUsers= implicitly, and a host that restricts unprivileged user namespaces
+# would refuse to start the unit at all. The notifier needs nothing but its two D-Bus sockets, so AF_UNIX is the only
+# address family it may open.
+
+[Unit]
+Description=Vigilant Canine desktop notifications
+Documentation=https://github.com/tonywalker1/vigilant-canine
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/vigilant-canine-notify
+Restart=on-failure
+RestartSec=5s
+
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target
