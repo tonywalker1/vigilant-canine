@@ -1,0 +1,26 @@
+[package]
+name = "vc-notify"
+version = "0.0.0"
+description = "vigilant-canine-notify: posts the broker's alerts as desktop notifications in a user's session"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vigilant-canine-notify"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+futures-core = "0.3.34"
+vc-api = { version = "0.0.0", path = "../vc-api" }
+vc-log = { version = "0.0.0", path = "../vc-log" }
+zbus = "6.6.0"
+
+[dev-dependencies]
+vc-broker = { version = "0.0.0", path = "../vc-broker" }
+vc-proto = { version = "0.0.0", path = "../vc-proto" }
+vc-testbus = { version = "0.0.0", path = "../vc-testbus" }

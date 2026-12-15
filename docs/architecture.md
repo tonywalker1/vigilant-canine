@@ -197,12 +197,33 @@ household) and the view on the hub alone (useless when the hub is headless).
 **The hub cannot command hosts.** Hosts push; the hub acknowledges. Nothing flows from the hub to a host that changes
 the host's behaviour, so taking over the hub reveals the household's alerts but grants nothing on any other machine.
 
-### vigilant-canine-notify — desktop notifications (decided, 2026-12-06)
+### vigilant-canine-notify — desktop notifications (decided, 2026-12-06; built 2026-12-14)
 
 A small per-session agent (systemd user unit, with an XDG autostart fallback) that subscribes to the broker's D-Bus
 signals and posts freedesktop notifications. The C++ daemon tried to post notifications itself, from root, on a
 session bus that does not exist for a system service; the notification has to be posted from inside the user's
 session, and this is the process that does it.
+
+The system bus lets any connection send any signal, so an `AlertRaised` naming the broker's interface proves nothing.
+The notifier hears the signal only from the current owner of the broker's name, which the bus policy reserves for the
+broker's user. It then treats the signal as a cue only: the alert's text and severity come from `GetAlert`, a call to
+that name, which a forger cannot answer. A second notifier in the same session finds the notifier's session-bus name
+taken and exits, rather than posting every alert twice. The broker likewise never hands its own name to a second
+broker. Three decisions (2026-12-14):
+
+- **A user who may not read alerts is told only that there is one, and how severe.** polkit refuses that user's
+  `GetAlert`, and the notifier posts "Security warning: an administrator can see what it was." It never asks polkit to
+  prompt. Rejected: asking for an administrator's password (a dialog that appears unbidden teaches people to type that
+  password into whatever asks for it) and posting nothing (the person at the machine would never learn anything
+  happened).
+- **A notification has no actions.** An alert is acknowledged in the app, where its whole context is shown; clicking
+  the notification will open the app, once there is one. Rejected: an Acknowledge button, because dismissing a security
+  popup without reading it becomes a habit.
+- **Bursts are coalesced.** An alert that arrives within two seconds of the one before joins the notification on
+  screen, which is updated in place at most once every two seconds and shows the count and the latest summary at its
+  own severity. An alert more severe than the notification on screen always gets one of its own, because the server
+  sets how prominently it shows a notification from the urgency it had when first posted. Rejected: one notification
+  per alert, which before deduplication would be hundreds of popups for one recursive copy.
 
 ### vigilant-canine — the GTK app (decided: GTK, 2026-12-05)
 
@@ -382,6 +403,7 @@ One Cargo workspace:
 | Crate                      | Kind     | Purpose                                                     |
 |----------------------------|----------|-------------------------------------------------------------|
 | `vc-proto`                 | library  | Event and alert types; sensor↔broker and broker↔hub messages |
+| `vc-api`                   | library  | The broker's D-Bus API: names, severity, the wire alert, a client proxy |
 | `vc-log`                   | library  | stderr logging with sd-daemon priority prefixes              |
 | `vc-sensor`                | binary   | `vigilant-canined`                                           |
 | `vc-sensor-ebpf`           | eBPF     | Kernel-side programs (`GPL-2.0-only OR MIT`)                |
@@ -389,6 +411,7 @@ One Cargo workspace:
 | `vc-hub`                   | binary   | `vigilant-canine-hub`                                        |
 | `vc-notify`                | binary   | `vigilant-canine-notify`                                     |
 | `vc-app`                   | binary   | `vigilant-canine`, the GTK app                               |
+| `vc-testbus`               | library  | Tests only: a private `dbus-daemon` and a stand-in polkit    |
 
 Everything else is `GPL-3.0-or-later` (**decided, 2026-12-06**).
 
@@ -463,6 +486,9 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-07 | The broker runs each input on its own thread, joined by channels; no async runtime.     |
 | 2026-12-14 | polkit: administrators read and acknowledge alerts unprompted; others need admin auth.  |
 | 2026-12-14 | `AlertRaised` carries only an alert's id and severity; its text needs `GetAlert`.       |
+| 2026-12-14 | The notifier tells a user who may not read alerts only that one exists; never prompts.  |
+| 2026-12-14 | Notifications carry no actions; alerts are acknowledged in the app.                     |
+| 2026-12-14 | The notifier coalesces bursts into one notification; a more severe alert gets its own.  |
 
 ## Open decisions
 

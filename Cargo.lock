@@ -621,6 +621,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-api"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "zbus",
+]
+
+[[package]]
 name = "vc-broker"
 version = "0.0.0"
 dependencies = [
@@ -629,8 +637,10 @@ dependencies = [
  "rustix",
  "serde",
  "toml",
+ "vc-api",
  "vc-log",
  "vc-proto",
+ "vc-testbus",
  "zbus",
  "zruntime",
 ]
@@ -638,6 +648,19 @@ dependencies = [
 [[package]]
 name = "vc-log"
 version = "0.0.0"
+
+[[package]]
+name = "vc-notify"
+version = "0.0.0"
+dependencies = [
+ "futures-core",
+ "vc-api",
+ "vc-broker",
+ "vc-log",
+ "vc-proto",
+ "vc-testbus",
+ "zbus",
+]
 
 [[package]]
 name = "vc-proto"
@@ -658,6 +681,13 @@ dependencies = [
  "toml",
  "vc-log",
  "vc-proto",
+]
+
+[[package]]
+name = "vc-testbus"
+version = "0.0.0"
+dependencies = [
+ "zbus",
 ]
 
 [[package]]

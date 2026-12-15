@@ -1,0 +1,13 @@
+# The fallback for a session that systemd does not manage, installed to /etc/xdg/autostart/. Where systemd does
+# manage the session, X-systemd-skip keeps its autostart generator from making a second unit beside
+# vigilant-canine-notify.service. Should both ever run, the second finds the notifier's name taken on the session bus
+# and exits.
+[Desktop Entry]
+Type=Application
+Name=Vigilant Canine notifications
+Comment=Shows Vigilant Canine's alerts as desktop notifications
+Exec=/usr/bin/vigilant-canine-notify
+TryExec=/usr/bin/vigilant-canine-notify
+NoDisplay=true
+X-systemd-skip=true
+X-GNOME-Autostart-enabled=true
