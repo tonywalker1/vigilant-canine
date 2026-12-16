@@ -128,7 +128,14 @@ Runs as a dedicated system user with a `StateDirectory` and membership in `syste
   file modes. This replaces the HTTP-over-Unix-socket API: no browser can reach a Unix socket, and D-Bus with polkit
   is how firewalld, fwupd and NetworkManager present themselves to their user interfaces.
 - **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a
-  laptop that was asleep or away catches up when it returns.
+  laptop that was asleep or away catches up when it returns. Built for alerts (`crates/vc-broker/src/hub_link.rs`):
+  each alert carries a `forwarded` mark, set only once the hub answers `Stored` for it, so the store is the queue and
+  an alert interrupted in flight is sent again and stored once. Alerts from before enrolment are forwarded too, so a
+  host enrolled late gives the hub its history. With nothing to send, the link says `Heartbeat` every five minutes;
+  a failed connection is retried after 5 seconds, doubling to 5 minutes. A host is enrolled from a terminal, as the
+  broker's user, with the code the hub shows: `sudo -u vigilant-canine vigilant-canine-broker enrol HUB CODE`. The
+  result is one 0600 file in the state directory (the hub's name, the CA, the host's certificate and key), which the
+  running broker looks for once a minute, so enrolling needs no restart.
 
 **Its inputs run on threads** (decided, 2026-12-07): one per input — the sensor link now, D-Bus, the journal and the hub
 client as they arrive — each passing what it receives over a channel to the one thread that owns the SQLite connection.
@@ -383,7 +390,7 @@ fact about the machine rather than an event, and each is something the household
 | Process                  | Runs as                        | Parses input from                  |
 |--------------------------|--------------------------------|------------------------------------|
 | `vigilant-canined`       | root, bounded capabilities     | the kernel; broker commands        |
-| `vigilant-canine-broker` | system user, `systemd-journal` | the journal; D-Bus callers         |
+| `vigilant-canine-broker` | system user, `systemd-journal` | the journal; D-Bus callers; the hub |
 | `vigilant-canine-hub`    | system user                    | the network, enrolled peers only   |
 | `vigilant-canine-notify` | the logged-in user             | broker signals                     |
 | `vigilant-canine` (app)  | the logged-in user             | broker replies                     |
@@ -396,12 +403,13 @@ a new host, not any existing host. The notifier and the app hold nothing.
 ## Storage
 
 SQLite via `rusqlite`, owned by the broker on each host and by the hub for the household, linked against the system
-`libsqlite3` so that SQLite's security fixes arrive with the distribution's updates rather than our rebuilds. The C++
-schema carries over table by table as the broker comes to use each, with these changes: `audit_events` becomes a table
-of eBPF process events; paths are stored as `BLOB`, since a Linux path is bytes, not UTF-8; each closed set (severity,
-category, source) is `CHECK`ed; and the version lives in `PRAGMA user_version` instead of a `schema_version` table.
-`alerts` has moved so far (`crates/vc-broker/src/store.rs`). Retention defaults (90 days for alerts, 30 for
-event detail), startup-and-periodic pruning, and NOCOW on the state directory all carry over unchanged.
+`libsqlite3` so that SQLite's security fixes arrive with the distribution's updates rather than our rebuilds. Both open
+and migrate their stores through `crates/vc-sqlite`, which makes a first opening by several processes at once safe. The
+C++ schema carries over table by table as the broker comes to use each, with these changes: `audit_events` becomes a
+table of eBPF process events; paths are stored as `BLOB`, since a Linux path is bytes, not UTF-8; each closed set
+(severity, category, source) is `CHECK`ed; and the version lives in `PRAGMA user_version` instead of a `schema_version`
+table. `alerts` has moved so far (`crates/vc-broker/src/store.rs`). Retention defaults (90 days for alerts, 30 for event
+detail), startup-and-periodic pruning, and NOCOW on the state directory all carry over unchanged.
 
 ## Configuration
 
@@ -446,6 +454,7 @@ One Cargo workspace:
 | `vc-link`                  | library  | Broker↔hub TLS policy, certificates, framing and enrolment   |
 | `vc-api`                   | library  | The broker's D-Bus API: names, severity, the wire alert, a client proxy |
 | `vc-log`                   | library  | stderr logging with sd-daemon priority prefixes              |
+| `vc-sqlite`                | library  | Opening and migrating the broker's and the hub's stores      |
 | `vc-sensor`                | binary   | `vigilant-canined`                                           |
 | `vc-sensor-ebpf`           | eBPF     | Kernel-side programs (`GPL-2.0-only OR MIT`)                |
 | `vc-broker`                | binary   | `vigilant-canine-broker`                                     |

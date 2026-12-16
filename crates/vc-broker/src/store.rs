@@ -2,12 +2,12 @@
 //! connection; everything else reaches it through a channel.
 //!
 //! The schema is versioned with `PRAGMA user_version` and built by the migrations below, each run once, in order,
-//! inside one transaction. It replaces the C++ `schema_version` table, which recorded the same number in a table of
+//! inside one transaction (`vc_sqlite`). It replaces the C++ `schema_version` table, which recorded the same number in a table of
 //! its own. Tables arrive here from `carried-over/schema.sql` as the broker comes to use them.
 
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, params};
 
 use crate::alert::{Alert, Category, Severity, Source};
 
@@ -28,6 +28,11 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX idx_alerts_severity ON alerts(severity);
     CREATE INDEX idx_alerts_created ON alerts(created_at);
     CREATE INDEX idx_alerts_path ON alerts(path);",
+    // 2: whether the hub has stored the alert. Every alert starts unforwarded, those from before an enrolment
+    // included, so a host enrolled late gives the hub its history. The partial index keeps the hub link's question
+    // cheap however long the history grows.
+    "ALTER TABLE alerts ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0 CHECK (forwarded IN (0, 1));
+    CREATE INDEX idx_alerts_unforwarded ON alerts(id) WHERE forwarded = 0;",
 ];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -67,6 +72,15 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
+impl From<vc_sqlite::MigrateError> for StoreError {
+    fn from(e: vc_sqlite::MigrateError) -> Self {
+        match e {
+            vc_sqlite::MigrateError::Sqlite(e) => StoreError::Sqlite(e),
+            vc_sqlite::MigrateError::TooNew { found, known } => StoreError::TooNew { found, known },
+        }
+    }
+}
+
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
         StoreError::Sqlite(e)
@@ -80,39 +94,16 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        Store::init(Connection::open_with_flags(path, flags)?)
+        Store::init(vc_sqlite::open(path)?)
     }
 
     pub fn in_memory() -> Result<Self, StoreError> {
-        Store::init(Connection::open_in_memory()?)
+        Store::init(vc_sqlite::in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Self, StoreError> {
-        // WAL lets readers (the D-Bus side, a test) read while the broker writes; NORMAL is durable across a crash of
-        // the process, and loses at most the last transactions on power loss, which for alerts that are also sent on
-        // is the usual trade.
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        let mut store = Store { conn };
-        store.migrate()?;
-        Ok(store)
-    }
-
-    fn migrate(&mut self) -> Result<(), StoreError> {
-        let known = MIGRATIONS.len() as i64;
-        let found: i64 = self.conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if found > known {
-            return Err(StoreError::TooNew { found, known });
-        }
-        let tx = self.conn.transaction()?;
-        for sql in &MIGRATIONS[found as usize..] {
-            tx.execute_batch(sql)?;
-        }
-        tx.pragma_update(None, "user_version", known)?;
-        tx.commit()?;
-        Ok(())
+    fn init(mut conn: Connection) -> Result<Self, StoreError> {
+        vc_sqlite::migrate(&mut conn, MIGRATIONS)?;
+        Ok(Store { conn })
     }
 
     pub fn record(&self, alert: &Alert) -> Result<i64, StoreError> {
@@ -143,6 +134,19 @@ impl Store {
         Ok(self
             .conn
             .execute("UPDATE alerts SET acknowledged = 1 WHERE id = ?1", params![id])?
+            == 1)
+    }
+
+    /// The oldest alerts the hub has not yet stored, at most `limit` of them.
+    pub fn unforwarded(&self, limit: u32) -> Result<Vec<StoredAlert>, StoreError> {
+        self.select("WHERE forwarded = 0 ORDER BY id LIMIT ?1", params![limit])
+    }
+
+    /// Notes that the hub has stored the alert; false if there is no such alert.
+    pub fn mark_forwarded(&self, id: i64) -> Result<bool, StoreError> {
+        Ok(self
+            .conn
+            .execute("UPDATE alerts SET forwarded = 1 WHERE id = ?1", params![id])?
             == 1)
     }
 
@@ -246,6 +250,46 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("CHECK"), "{err}");
+    }
+
+    #[test]
+    fn unforwarded_alerts_come_oldest_first_until_marked() {
+        let s = Store::in_memory().unwrap();
+        let ids: Vec<i64> = ["a", "b", "c"]
+            .iter()
+            .map(|n| s.record(&alert(None, n)).unwrap())
+            .collect();
+        let first = |s: &Store| s.unforwarded(2).unwrap().iter().map(|a| a.id).collect::<Vec<_>>();
+        assert_eq!(first(&s), vec![ids[0], ids[1]]);
+        assert!(s.mark_forwarded(ids[0]).unwrap());
+        assert!(s.mark_forwarded(ids[0]).unwrap(), "marking twice is not an error");
+        assert_eq!(first(&s), vec![ids[1], ids[2]]);
+        assert!(!s.mark_forwarded(999).unwrap());
+        assert_eq!(s.recent(10).unwrap().len(), 3, "forwarding keeps the alert");
+    }
+
+    #[test]
+    fn alerts_from_before_the_hub_link_are_queued_for_it() {
+        let dir = std::env::temp_dir().join(format!("vc-broker-store-v1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("broker.sqlite");
+        {
+            let v1 = Connection::open(&db).unwrap();
+            v1.execute_batch(MIGRATIONS[0]).unwrap();
+            v1.pragma_update(None, "user_version", 1).unwrap();
+            v1.execute(
+                "INSERT INTO alerts (severity, category, source, summary) VALUES ('warning', 'file_integrity', \
+                 'fanotify', 'from version 1')",
+                [],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        let queued = s.unforwarded(10).unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].alert.summary, "from version 1");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

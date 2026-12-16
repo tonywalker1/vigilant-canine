@@ -91,14 +91,18 @@ impl Config {
     /// The database path: the configured one, else in the first directory of systemd's `STATE_DIRECTORY`, else in
     /// the default state directory.
     pub fn database(&self, state_directory: Option<&std::ffi::OsStr>) -> PathBuf {
-        if let Some(db) = &self.database {
-            return db.clone();
+        match &self.database {
+            Some(db) => db.clone(),
+            None => Config::state_dir(state_directory).join(DATABASE),
         }
-        let state = state_directory
+    }
+
+    /// The first directory of systemd's `STATE_DIRECTORY`, else the default. The hub enrolment is kept there.
+    pub fn state_dir(state_directory: Option<&std::ffi::OsStr>) -> PathBuf {
+        state_directory
             .and_then(|s| std::env::split_paths(s).next())
             .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE));
-        state.join(DATABASE)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE))
     }
 }
 

@@ -1,15 +1,14 @@
 //! The household's store: SQLite, owned by the hub (`docs/architecture.md`, "Storage"), versioned with
 //! `PRAGMA user_version` like the broker's. The daemon's store thread is its main user; the `enrol`, `hosts` and
-//! `remove` commands open it from their own processes, which WAL allows.
+//! `remove` commands open it from their own processes, which `vc_sqlite` makes safe.
 //!
 //! Every host's alerts are kept with the host's own id beside the hub's, unique per host, so an alert forwarded twice is
 //! stored once. The hub's own alerts (a host gone quiet, and back) have no host id and a category and source no host
 //! can send: the shared enums in `vc_proto` do not contain them, so no forwarded message can name them.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 use vc_proto::Severity;
 use vc_proto::hub::ForwardedAlert;
 
@@ -132,26 +131,18 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-impl From<rusqlite::Error> for StoreError {
-    fn from(e: rusqlite::Error) -> Self {
-        StoreError::Sqlite(e)
+impl From<vc_sqlite::MigrateError> for StoreError {
+    fn from(e: vc_sqlite::MigrateError) -> Self {
+        match e {
+            vc_sqlite::MigrateError::Sqlite(e) => StoreError::Sqlite(e),
+            vc_sqlite::MigrateError::TooNew { found, known } => StoreError::TooNew { found, known },
+        }
     }
 }
 
-/// How long an open or a write waits for another process's lock.
-const BUSY: Duration = Duration::from_secs(5);
-
-/// Switches the file to WAL. Two processes making a new file at once can both need its exclusive lock here, and SQLite
-/// answers the loser `SQLITE_BUSY` without waiting, since a wait could deadlock; the loser waits here instead.
-fn wal(conn: &Connection) -> rusqlite::Result<()> {
-    let deadline = Instant::now() + BUSY;
-    loop {
-        match conn.pragma_update(None, "journal_mode", "WAL") {
-            Err(e) if e.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            done => return done,
-        }
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Sqlite(e)
     }
 }
 
@@ -162,44 +153,16 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        Store::init(Connection::open_with_flags(path, flags)?)
+        Store::init(vc_sqlite::open(path)?)
     }
 
     pub fn in_memory() -> Result<Self, StoreError> {
-        Store::init(Connection::open_in_memory()?)
+        Store::init(vc_sqlite::in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Self, StoreError> {
-        // The daemon and a command beside it (`enrol`, `remove`) share the file, and either may hold the write lock
-        // for a moment. First, because switching to WAL takes that lock too.
-        conn.busy_timeout(BUSY)?;
-        wal(&conn)?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        let mut store = Store { conn };
-        store.migrate()?;
-        Ok(store)
-    }
-
-    fn migrate(&mut self) -> Result<(), StoreError> {
-        let known = MIGRATIONS.len() as i64;
-        // The version is read under the write lock: two processes opening a new file at once would otherwise both
-        // read 0 and both run the first migration.
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let found: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if found > known {
-            return Err(StoreError::TooNew { found, known });
-        }
-        if found == known {
-            return Ok(());
-        }
-        for sql in &MIGRATIONS[found as usize..] {
-            tx.execute_batch(sql)?;
-        }
-        tx.pragma_update(None, "user_version", known)?;
-        tx.commit()?;
-        Ok(())
+    fn init(mut conn: Connection) -> Result<Self, StoreError> {
+        vc_sqlite::migrate(&mut conn, MIGRATIONS)?;
+        Ok(Store { conn })
     }
 
     /// Enrols a host whose certificate has fingerprint `certificate`, and returns its id.
@@ -375,37 +338,6 @@ mod tests {
             summary: format!("Wrote {path:?}"),
             created_at: "2026-12-15T10:00:00.000Z".into(),
         }
-    }
-
-    #[test]
-    fn processes_opening_a_new_file_together_build_it_once() {
-        let dir = std::env::temp_dir().join(format!("vc-hub-store-race-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // Two races, each lost only some of the time, so many rounds of each: a file that does not exist, where the
-        // openers contend to switch it to WAL, and a file already in WAL with no schema, where they go straight to
-        // the migrations.
-        for round in 0..40 {
-            let path = dir.join(format!("hub-{round}.sqlite"));
-            if round % 2 == 1 {
-                let bare = Connection::open(&path).unwrap();
-                bare.pragma_update(None, "journal_mode", "WAL").unwrap();
-            }
-            let barrier = std::sync::Barrier::new(8);
-            let opened: Vec<Result<(), String>> = std::thread::scope(|s| {
-                let openers: Vec<_> = (0..8)
-                    .map(|_| {
-                        s.spawn(|| {
-                            barrier.wait();
-                            Store::open(&path).map(drop).map_err(|e| e.to_string())
-                        })
-                    })
-                    .collect();
-                openers.into_iter().map(|t| t.join().unwrap()).collect()
-            });
-            assert!(opened.iter().all(Result::is_ok), "round {round}: {opened:?}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

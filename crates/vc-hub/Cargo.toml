@@ -23,3 +23,4 @@ toml = "1.2.3"
 vc-link = { version = "0.0.0", path = "../vc-link" }
 vc-log = { version = "0.0.0", path = "../vc-log" }
 vc-proto = { version = "0.0.0", path = "../vc-proto" }
+vc-sqlite = { version = "0.0.0", path = "../vc-sqlite" }

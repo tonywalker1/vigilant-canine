@@ -31,12 +31,19 @@ pub enum Query {
         id: i64,
         reply: Reply<bool>,
     },
+    /// The oldest alerts the hub has not stored yet.
+    Unforwarded {
+        limit: u32,
+        reply: Reply<Vec<StoredAlert>>,
+    },
 }
 
 #[derive(Debug)]
 pub enum Input {
     Sensor(SensorMessage),
     Query(Query),
+    /// The hub has stored this alert.
+    Forwarded(i64),
 }
 
 /// Handles input until every sender has gone. `raised` is told of each alert once it is stored. A failure to store
@@ -56,6 +63,9 @@ pub fn serve(store: &Store, input: Receiver<Input>, mut raised: impl FnMut(i64, 
             Input::Query(Query::Recent { limit, reply }) => drop(reply.send(answer(store.recent(limit)))),
             Input::Query(Query::Get { id, reply }) => drop(reply.send(answer(store.get(id)))),
             Input::Query(Query::Acknowledge { id, reply }) => drop(reply.send(answer(store.acknowledge(id)))),
+            Input::Query(Query::Unforwarded { limit, reply }) => drop(reply.send(answer(store.unforwarded(limit)))),
+            // Not fatal: an alert left unmarked is sent again, and the hub stores it once.
+            Input::Forwarded(id) => drop(answer(store.mark_forwarded(id))),
         }
     }
     Ok(())
