@@ -7,6 +7,9 @@ use zbus::connection::Builder;
 use zbus::{Type, proxy};
 
 pub const NAME: &str = "io.github.tonywalker1.VigilantCanine1";
+/// The app's ID, and so its desktop entry's name. The notifier names it on each notification, which is how GNOME
+/// knows to open the app when one is clicked.
+pub const APP_ID: &str = "io.github.tonywalker1.VigilantCanine";
 pub const PATH: &str = "/io/github/tonywalker1/VigilantCanine1";
 /// The polkit action that guards `ListAlerts` and `GetAlert`.
 pub const READ: &str = "io.github.tonywalker1.VigilantCanine1.read";

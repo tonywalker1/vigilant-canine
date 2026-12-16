@@ -17,7 +17,8 @@ the broker in `crates/vc-broker` (the sensor link, the SQLite alert store and it
 hub link), the notifier in `crates/vc-notify`, the messages and alert types the processes share in `crates/vc-proto`,
 the D-Bus contract shared by the broker and its clients in `crates/vc-api`, the broker↔hub link (TLS policy,
 certificates, enrolment) in `crates/vc-link`, the hub in `crates/vc-hub` (receiver, store, silence detection,
-enrolment), and the SQLite opening and migration both stores share in `crates/vc-sqlite`. The C++ tree was removed in
+enrolment), the SQLite opening and migration both stores share in `crates/vc-sqlite`, and the app's first window in
+`crates/vc-app`. The C++ tree was removed in
 one commit and is at the tag `cpp-final` (`git show cpp-final:<path>`); it never ran against a real system, so it is a
 source of ideas, not a parity target.
 `carried-over/` holds the data worth keeping from it, with the defects each file has; absorb a file, or the part of one

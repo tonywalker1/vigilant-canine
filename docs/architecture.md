@@ -263,16 +263,18 @@ broker. Three decisions (2026-12-14):
   prompt. Rejected: asking for an administrator's password (a dialog that appears unbidden teaches people to type that
   password into whatever asks for it) and posting nothing (the person at the machine would never learn anything
   happened).
-- **A notification has no actions.** An alert is acknowledged in the app, where its whole context is shown; clicking
-  the notification will open the app, once there is one. Rejected: an Acknowledge button, because dismissing a security
-  popup without reading it becomes a habit.
+- **A notification has no actions.** An alert is acknowledged in the app, where its whole context is shown. Clicking
+  the notification opens the app: each one names the app's desktop entry in its `desktop-entry` hint, and GNOME Shell
+  opens that app when a notification with no default action is clicked (read in GNOME Shell 48's
+  `notificationDaemon.js`; not yet tried on a desktop with the packages installed). Rejected: an Acknowledge button,
+  because dismissing a security popup without reading it becomes a habit.
 - **Bursts are coalesced.** An alert that arrives within two seconds of the one before joins the notification on
   screen, which is updated in place at most once every two seconds and shows the count and the latest summary at its
   own severity. An alert more severe than the notification on screen always gets one of its own, because the server
   sets how prominently it shows a notification from the urgency it had when first posted. Rejected: one notification
   per alert, which before deduplication would be hundreds of popups for one recursive copy.
 
-### vigilant-canine — the GTK app (decided: GTK, 2026-12-05)
+### vigilant-canine — the GTK app (decided: GTK, 2026-12-05; first window built 2026-12-16)
 
 GTK 4 with libadwaita, in Rust, app ID `io.github.tonywalker1.VigilantCanine`. It talks only to the local broker over
 D-Bus and holds no credentials of its own; when the broker is enrolled with a hub, the broker fetches the household
@@ -284,6 +286,25 @@ Written with `gtk4-rs` directly, each screen a GObject subclass with a composite
 Snapshot), so GNOME's documentation, translation tooling and examples apply unchanged; the subclassing boilerplate is
 mechanical. Rejected: `relm4` (less code, but a layer that trails gtk4-rs and libadwaita releases, with opaque macro
 errors) and GtkBuilder XML (verbose to write and review).
+
+The first window (built 2026-12-16) shows this computer only. Two decisions (2026-12-16):
+
+- **The status, then the alerts.** The window opens on a clear answer, "No alerts need attention" or "2 alerts need
+  attention", with the alerts that need it below and the acknowledged ones under "Earlier". An alert opens on a page of
+  its own: what happened, when, the file, what to do about it, and Acknowledge. A host that is not a viewer only ever
+  sees its own alerts, so most machines will show one host forever. A viewer will put a host list in front of this
+  same page. Rejected: a host list from the start, which costs every single-host machine a click that shows nothing.
+- **polkit prompts only after a click.** Alerts are first read without allowing a prompt, so a person who is not an
+  administrator sees "Alerts are locked" and an Unlock button, GNOME Settings' padlock, which reads again allowing one.
+  This keeps the notifier's rule that no password dialog appears unbidden, including when a notification click opened
+  the app. Acknowledge always allows a prompt, since it follows a click. With `auth_admin_keep`, one password lasts
+  polkit's five minutes. Rejected: prompting on opening (a notification click becomes a password dialog) and never
+  prompting (a household member with the administrator's password could not use the app).
+
+The window reads the alerts again when the broker raises one and when the broker's name changes hands, so it follows
+the broker starting, stopping and restarting. A broker's text, a summary or a path, is never shown as markup. Its tests
+run the real broker on a private bus with a stand-in polkit, and draw on a private Broadway display with a private
+session bus, so `cargo test` needs no desktop and touches none.
 
 A Cockpit page is the candidate for headless hosts later. It would use the same D-Bus interface.
 
@@ -460,7 +481,7 @@ One Cargo workspace:
 | `vc-broker`                | binary   | `vigilant-canine-broker`                                     |
 | `vc-hub`                   | binary   | `vigilant-canine-hub`: receiver, store, silence, enrolment   |
 | `vc-notify`                | binary   | `vigilant-canine-notify`                                     |
-| `vc-app`                   | binary   | `vigilant-canine`, the GTK app                               |
+| `vc-app`                   | binary   | `vigilant-canine`, the GTK app: status, alerts, acknowledging |
 | `vc-testbus`               | library  | Tests only: a private `dbus-daemon` and a stand-in polkit    |
 
 Everything else is `GPL-3.0-or-later` (**decided, 2026-12-06**).
@@ -543,6 +564,8 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-15 | Enrolment: `spake2` inside TLS, bound by the exporter; one guess per two-word code.     |
 | 2026-12-15 | Broker↔hub messages are postcard frames; the hub serves each connection on a thread.    |
 | 2026-12-15 | The hub listens for enrolment on a second port, open only while a code is live.         |
+| 2026-12-16 | The app opens on this computer's status, then its alerts; a viewer adds a host list.    |
+| 2026-12-16 | The app reads alerts unprompted; only Unlock and Acknowledge, both clicks, may prompt.  |
 
 ## Open decisions
 

@@ -1,0 +1,36 @@
+[package]
+name = "vc-app"
+version = "0.0.0"
+description = "vigilant-canine: the GTK app that shows whether anything on this computer needs attention"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vigilant-canine"
+path = "src/main.rs"
+
+# One process, because GTK may be initialised once per process and only on one thread; the test's main sets up a
+# private display and session bus, then runs each case in turn.
+[[test]]
+name = "app"
+harness = false
+
+[lints]
+workspace = true
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9.2", features = ["v1_7"] }
+futures-core = "0.3.34"
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_18"] }
+vc-api = { version = "0.0.0", path = "../vc-api" }
+vc-proto = { version = "0.0.0", path = "../vc-proto" }
+zbus = "6.6.0"
+
+[build-dependencies]
+glib-build-tools = "0.22.8"
+
+[dev-dependencies]
+vc-broker = { version = "0.0.0", path = "../vc-broker" }
+vc-testbus = { version = "0.0.0", path = "../vc-testbus" }

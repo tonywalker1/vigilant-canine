@@ -1,0 +1,13 @@
+# Installed to /usr/share/applications/. Its name is the app ID, which is how GNOME matches the running window, and
+# the notifier's notifications, to this entry.
+[Desktop Entry]
+Type=Application
+Name=Vigilant Canine
+Comment=See whether anything on this computer needs attention
+Exec=vigilant-canine
+TryExec=vigilant-canine
+Icon=io.github.tonywalker1.VigilantCanine
+Terminal=false
+Categories=System;Security;
+Keywords=security;integrity;alert;monitor;
+StartupNotify=true

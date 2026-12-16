@@ -1,8 +1,8 @@
 //! What a notification says, and the freedesktop notification server it is posted to.
 //!
 //! A notification has no actions (decided 2026-12-14): an alert is acknowledged in the app, where its whole context is
-//! shown, never from a popup, where dismissing without reading becomes a habit. Clicking it will open the app, once
-//! there is an app.
+//! shown, never from a popup, where dismissing without reading becomes a habit. Clicking it opens the app, which the
+//! notification names in its `desktop-entry` hint.
 
 use std::collections::HashMap;
 
