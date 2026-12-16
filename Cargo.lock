@@ -1146,11 +1146,15 @@ dependencies = [
  "futures-core",
  "rusqlite",
  "rustix",
+ "rustls",
  "serde",
  "toml",
  "vc-api",
+ "vc-hub",
+ "vc-link",
  "vc-log",
  "vc-proto",
+ "vc-sqlite",
  "vc-testbus",
  "zbus",
  "zruntime",
@@ -1168,6 +1172,7 @@ dependencies = [
  "vc-link",
  "vc-log",
  "vc-proto",
+ "vc-sqlite",
 ]
 
 [[package]]
@@ -1218,6 +1223,13 @@ dependencies = [
  "toml",
  "vc-log",
  "vc-proto",
+]
+
+[[package]]
+name = "vc-sqlite"
+version = "0.0.0"
+dependencies = [
+ "rusqlite",
 ]
 
 [[package]]

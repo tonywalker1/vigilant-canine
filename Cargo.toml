@@ -9,6 +9,7 @@ members = [
     "crates/vc-notify",
     "crates/vc-proto",
     "crates/vc-sensor",
+    "crates/vc-sqlite",
     "crates/vc-testbus",
 ]
 # spikes/ are standalone measurements, not workspace members.
