@@ -1,0 +1,53 @@
+# The household hub (crates/vc-hub). A system unit, installed to /usr/lib/systemd/system/ by the hub's package, on the
+# one machine that is always on. It takes reports from enrolled hosts on [hub] listen in /etc/vigilant-canine/hub.toml
+# (47460 by default), and keeps its CA and store in its state directory, which only its user can read.
+#
+# The commands (enrol, hosts, remove) run from a terminal as the same user, outside this sandbox:
+#
+#     sudo -u vigilant-canine-hub vigilant-canine-hub enrol --kind laptop
+#
+# The hub needs no capability, no device, no other user's files and no address family but IPv4 and IPv6: its log is
+# its standard error, which systemd connected before the filters took hold.
+
+[Unit]
+Description=Vigilant Canine household hub
+Documentation=https://github.com/tonywalker1/vigilant-canine
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/vigilant-canine-hub
+User=vigilant-canine-hub
+Group=vigilant-canine-hub
+StateDirectory=vigilant-canine-hub
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5s
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

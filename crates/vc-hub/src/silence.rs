@@ -1,0 +1,132 @@
+//! Silence detection (`docs/architecture.md`, "Silence detection"): a host that has not been heard from for longer
+//! than its kind allows is itself an alert. It is what turns "root can stop the daemon" from invisible to visible.
+//!
+//! A host is heard from whenever it sends anything; the broker sends a heartbeat when it has nothing else to say. A
+//! host never heard from since enrolment is measured from its enrolment. Each quiet spell is reported once, when it
+//! passes the allowance, and its end once, when the host is next heard from.
+//!
+//! Pure: the store thread supplies the hosts and the time.
+
+use std::time::Duration;
+
+use crate::store::{Host, Kind};
+
+/// How long each kind of host may be quiet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Allowances {
+    pub desktop: Duration,
+    pub laptop: Duration,
+    pub server: Duration,
+}
+
+impl Default for Allowances {
+    /// A server should never be quiet; a desktop may be off overnight; a laptop may be away for a week. The
+    /// administrator sets them in `[silence]`.
+    fn default() -> Self {
+        const HOUR: u64 = 60 * 60;
+        Allowances {
+            desktop: Duration::from_secs(16 * HOUR),
+            laptop: Duration::from_secs(7 * 24 * HOUR),
+            server: Duration::from_secs(2 * HOUR),
+        }
+    }
+}
+
+impl Allowances {
+    pub fn of(&self, kind: Kind) -> Duration {
+        match kind {
+            Kind::Desktop => self.desktop,
+            Kind::Laptop => self.laptop,
+            Kind::Server => self.server,
+        }
+    }
+}
+
+/// The hosts that have newly gone quiet at `now` (Unix seconds), each with how long it has been quiet.
+pub fn newly_silent<'a>(hosts: &'a [Host], now: i64, allow: &Allowances) -> Vec<(&'a Host, Duration)> {
+    hosts
+        .iter()
+        .filter(|h| !h.silent)
+        .filter_map(|h| {
+            let since = h.last_seen.unwrap_or(h.enrolled_at);
+            let quiet = Duration::from_secs(u64::try_from(now - since).unwrap_or(0));
+            (quiet > allow.of(h.kind)).then_some((h, quiet))
+        })
+        .collect()
+}
+
+/// A duration as a person would say it: "3 hours", "2 days".
+pub fn spoken(d: Duration) -> String {
+    let secs = d.as_secs();
+    let (n, unit) = match secs {
+        s if s >= 2 * 86_400 => (s / 86_400, "days"),
+        s if s >= 2 * 3_600 => (s / 3_600, "hours"),
+        s if s >= 2 * 60 => (s / 60, "minutes"),
+        s => (s, "seconds"),
+    };
+    format!("{n} {unit}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(id: i64, kind: Kind, enrolled_at: i64, last_seen: Option<i64>, silent: bool) -> Host {
+        Host {
+            id,
+            name: format!("h{id}"),
+            kind,
+            enrolled_at,
+            last_seen,
+            silent,
+        }
+    }
+
+    fn allow() -> Allowances {
+        Allowances {
+            desktop: Duration::from_secs(100),
+            laptop: Duration::from_secs(1000),
+            server: Duration::from_secs(10),
+        }
+    }
+
+    #[test]
+    fn a_host_past_its_kinds_allowance_is_silent_and_one_within_it_is_not() {
+        let hosts = [
+            host(1, Kind::Server, 0, Some(1000), false),
+            host(2, Kind::Desktop, 0, Some(1000), false),
+            host(3, Kind::Laptop, 0, Some(1000), false),
+        ];
+        // 50 seconds on: past the server's 10, within the desktop's 100 and the laptop's 1000.
+        let silent: Vec<i64> = newly_silent(&hosts, 1050, &allow()).iter().map(|(h, _)| h.id).collect();
+        assert_eq!(silent, vec![1]);
+    }
+
+    #[test]
+    fn a_host_never_heard_from_counts_from_its_enrolment() {
+        let hosts = [host(1, Kind::Server, 1000, None, false)];
+        assert!(newly_silent(&hosts, 1005, &allow()).is_empty());
+        let got = newly_silent(&hosts, 1020, &allow());
+        assert_eq!(got[0].1, Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_silence_already_reported_is_not_reported_again() {
+        let hosts = [host(1, Kind::Server, 0, Some(0), true)];
+        assert!(newly_silent(&hosts, 1_000_000, &allow()).is_empty());
+    }
+
+    #[test]
+    fn a_clock_that_went_backwards_is_not_silence() {
+        let hosts = [host(1, Kind::Server, 0, Some(5000), false)];
+        assert!(newly_silent(&hosts, 1000, &allow()).is_empty());
+    }
+
+    #[test]
+    fn durations_are_spoken_in_their_largest_whole_unit() {
+        assert_eq!(spoken(Duration::from_secs(30)), "30 seconds");
+        assert_eq!(spoken(Duration::from_secs(5 * 60)), "5 minutes");
+        assert_eq!(spoken(Duration::from_secs(3 * 3600 + 59)), "3 hours");
+        assert_eq!(spoken(Duration::from_secs(9 * 86_400)), "9 days");
+    }
+}
