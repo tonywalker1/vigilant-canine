@@ -168,13 +168,37 @@ hosts open no listening port at all, and the code that parses network input is n
 - **Enrolment** (decided, 2026-12-06). Each host is enrolled once and holds a client certificate from the hub's own
   small CA; the hub listens with mutual TLS (rustls) and accepts nothing from an unenrolled peer. To enrol, the hub
   (its CLI, or an admin's app) shows a short single-use word code, magic-wormhole style, valid for minutes; it is
-  entered on the new host, with word-list completion in the app. Both ends run a PAKE (SPAKE2, RFC 9382, or CPace;
-  the crate is chosen at implementation) over the code, so the code never crosses the network, an eavesdropper learns
-  nothing, and an attacker gets one guess before the code is void. The authenticated channel carries the hub's CA
-  certificate to the host and the host's certificate request to the hub. Removing a host is the hub forgetting its
-  certificate serial; a CA that issues only to itself needs no revocation lists. Rejected: comparing a fingerprint on
-  both screens (needs both at once, and fails by habitual "yes") and a one-time token file (the transfer is the hard
-  part, and a stray token is a credential).
+  entered on the new host, with word-list completion in the app. Both ends run a PAKE over the code, so the code never
+  crosses the network, an eavesdropper learns nothing, and an attacker gets one guess before the code is void. The
+  authenticated channel carries the hub's CA certificate to the host and the host's public key to the hub. Removing a
+  host is the hub forgetting its certificate; a CA that issues only to itself needs no revocation lists. Rejected:
+  comparing a fingerprint on both screens (needs both at once, and fails by habitual "yes") and a one-time token file
+  (the transfer is the hard part, and a stray token is a credential).
+- **How enrolment runs** (decided, 2026-12-15; built in `crates/vc-link`). The hub opens a second port (47461) only
+  while a code is live, so the always-open port parses nothing from an unauthenticated peer. The host connects with
+  TLS but cannot check the hub's certificate yet. Inside that session both ends run SPAKE2 (RustCrypto `spake2` 0.4,
+  the variant magic-wormhole has used for years) and prove the derived key to each other with an HMAC over the TLS
+  session's exporter secret, the hub first. A machine in the middle holds two TLS sessions with two exporters, so it
+  fails even if it knows the code. The first connection that offers a PAKE message spends the code, whatever its
+  outcome; one that never does, such as a port scan, costs nothing. The code is two words from the BIP-39 English list
+  (MIT), whose words differ in their first four letters, so four letters of each are enough to type. Two words are 22
+  bits, ample for a code that allows one guess and lapses after ten minutes. Rejected: implementing CPace ourselves
+  (the `cpace` crate was last released in 2020, and a protocol of our own has no other users or tests), and a long code
+  with no PAKE (about ten words to type, since a short code would fall to an offline attack). `spake2` is not RFC 9382
+  and has never been independently audited; the TLS around it, and the one-guess rule, are what limit the cost of a
+  flaw in it.
+- **The report link** (decided, 2026-12-15; built in `crates/vc-link`). Port 47460, mutual TLS on rustls with
+  aws-lc-rs, TLS 1.3 only, and `X25519MLKEM768` as the only key exchange, the fleet's sshd stance: a session recorded
+  today cannot be decrypted by a quantum computer later. Every key is Ed25519; signatures stay classical until the
+  ecosystem has post-quantum ones. Each certificate does one job. The hub's is a server certificate for the fixed name
+  `hub.vigilant-canine.invalid`, which every host checks whatever address it dialled; the hub issues itself a fresh one
+  with a fresh key at every start, so only the CA key needs protecting at rest. A host's is a client certificate and
+  nothing else, valid ten years, since hosts cannot yet renew; a lapsed certificate shows up as silence. Inside the
+  TLS, messages are postcard frames (`vc_proto::hub`), and the hub serves each connection on a thread of its own, as
+  the broker serves its inputs. Rejected: system OpenSSL under rustls (fixes through apt, as with SQLite, but a
+  less-travelled provider), and HTTP on hyper and tokio (an HTTP parser and an async runtime on the one process that
+  faces the network). The cost of aws-lc-rs: AWS-LC is C linked into the binary, so its fixes reach hosts only when we
+  rebuild.
 - **Store-and-forward receiver**, with its own SQLite store of every host's alerts.
 - **Silence detection.** A host that has not reported for longer than its allowance — hours for a desktop, days for
   a laptop — raises an alert on the hub. This is what turns "root can stop the daemon" from invisible to visible.
@@ -403,6 +427,7 @@ One Cargo workspace:
 | Crate                      | Kind     | Purpose                                                     |
 |----------------------------|----------|-------------------------------------------------------------|
 | `vc-proto`                 | library  | Event and alert types; sensor↔broker and broker↔hub messages |
+| `vc-link`                  | library  | Broker↔hub TLS policy, certificates, framing and enrolment   |
 | `vc-api`                   | library  | The broker's D-Bus API: names, severity, the wire alert, a client proxy |
 | `vc-log`                   | library  | stderr logging with sd-daemon priority prefixes              |
 | `vc-sensor`                | binary   | `vigilant-canined`                                           |
@@ -489,6 +514,10 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-14 | The notifier tells a user who may not read alerts only that one exists; never prompts.  |
 | 2026-12-14 | Notifications carry no actions; alerts are acknowledged in the app.                     |
 | 2026-12-14 | The notifier coalesces bursts into one notification; a more severe alert gets its own.  |
+| 2026-12-15 | Hub link: rustls on aws-lc-rs, TLS 1.3, `X25519MLKEM768` only, Ed25519 certificates.    |
+| 2026-12-15 | Enrolment: `spake2` inside TLS, bound by the exporter; one guess per two-word code.     |
+| 2026-12-15 | Broker↔hub messages are postcard frames; the hub serves each connection on a thread.    |
+| 2026-12-15 | The hub listens for enrolment on a second port, open only while a code is live.         |
 
 ## Open decisions
 

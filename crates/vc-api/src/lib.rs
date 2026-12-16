@@ -16,29 +16,7 @@ pub const ACKNOWLEDGE: &str = "io.github.tonywalker1.VigilantCanine1.acknowledge
 /// The most alerts one `ListAlerts` reply carries, whatever the caller asks for.
 pub const LIST_LIMIT: u32 = 1000;
 
-/// How severe an alert is, least first, so that `max` and comparisons mean what they say.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Severity {
-    Info,
-    Warning,
-    Critical,
-}
-
-impl Severity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Severity::Info => "info",
-            Severity::Warning => "warning",
-            Severity::Critical => "critical",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        [Severity::Info, Severity::Warning, Severity::Critical]
-            .into_iter()
-            .find(|v| v.as_str() == s)
-    }
-}
+pub use vc_proto::Severity;
 
 /// One alert as it crosses the bus, D-Bus signature `(xsssaysbs)`. The closed sets travel as their names, so a
 /// client older than the broker reads a value it does not know as a string rather than failing to decode the reply.

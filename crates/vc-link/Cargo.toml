@@ -1,0 +1,19 @@
+[package]
+name = "vc-link"
+version = "0.0.0"
+description = "The link between a host's broker and the hub: TLS policy, certificates, framing and enrolment"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+spake2 = "0.4.0"
+vc-proto = { version = "0.0.0", path = "../vc-proto" }

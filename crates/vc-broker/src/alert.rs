@@ -3,42 +3,8 @@
 
 use std::path::Path;
 
-pub use vc_api::Severity;
+pub use vc_proto::{Category, Severity, Source};
 use vc_proto::{EntryChange, EventPath, FileChange, Object, SensorMessage};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Category {
-    FileIntegrity,
-}
-
-impl Category {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Category::FileIntegrity => "file_integrity",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        [Category::FileIntegrity].into_iter().find(|v| v.as_str() == s)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Source {
-    Fanotify,
-}
-
-impl Source {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Source::Fanotify => "fanotify",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        [Source::Fanotify].into_iter().find(|v| v.as_str() == s)
-    }
-}
 
 /// An alert before it is stored.
 #[derive(Clone, PartialEq, Eq, Debug)]

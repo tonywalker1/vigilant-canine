@@ -1,7 +1,7 @@
 [package]
 name = "vc-proto"
 version = "0.0.0"
-description = "Messages between the sensor and the broker, and the channel that carries them"
+description = "Messages between the sensor, the broker and the hub, and the alert types they share"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
