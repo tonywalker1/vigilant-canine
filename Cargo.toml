@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/vc-api",
     "crates/vc-broker",
+    "crates/vc-hub",
     "crates/vc-link",
     "crates/vc-log",
     "crates/vc-notify",

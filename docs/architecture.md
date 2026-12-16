@@ -160,7 +160,7 @@ Two decisions (2026-12-14):
   polkit is asked anything, so what an alert says is fetched with `GetAlert`. Rejected: the summary in the signal,
   which would hand every local user every alert's text, paths included.
 
-### vigilant-canine-hub — the household view (separate process decided, 2026-12-06; details open)
+### vigilant-canine-hub — the household view (separate process decided, 2026-12-06; receiver and silence built 2026-12-15)
 
 One machine in the household — whichever is always on — also runs the hub. A separate process and unit, so the other
 hosts open no listening port at all, and the code that parses network input is not present on them.
@@ -199,9 +199,25 @@ hosts open no listening port at all, and the code that parses network input is n
   less-travelled provider), and HTTP on hyper and tokio (an HTTP parser and an async runtime on the one process that
   faces the network). The cost of aws-lc-rs: AWS-LC is C linked into the binary, so its fixes reach hosts only when we
   rebuild.
-- **Store-and-forward receiver**, with its own SQLite store of every host's alerts.
-- **Silence detection.** A host that has not reported for longer than its allowance — hours for a desktop, days for
-  a laptop — raises an alert on the hub. This is what turns "root can stop the daemon" from invisible to visible.
+- **Store-and-forward receiver**, with its own SQLite store of every host's alerts (built in `crates/vc-hub`). TLS
+  admits any certificate the CA issued; the store then decides, by the certificate's SHA-256 fingerprint, whether it
+  still belongs to an enrolled host, so removing a host takes effect at its next connection. An alert is kept under the
+  host's own id beside the hub's, unique per host, and acknowledged with `Stored` only once it is committed, so a
+  broker that resends after a lost acknowledgement stores nothing twice. The hub's own alerts carry a category
+  (`silence`) and a source (`hub`) that `vc_proto` does not define, so no host can forward one that looks like the
+  hub's.
+- **Silence detection** (built in `crates/vc-hub`). A host that has not reported for longer than its allowance raises a
+  warning on the hub, once, and an informational alert when it reports again. This is what turns "root can stop the
+  daemon" from invisible to visible. The allowance follows the kind of host, given at enrolment (`enrol --kind`): a
+  server should never be quiet, a desktop may be off overnight, a laptop may be away for a week, so the defaults are
+  2 hours, 16 hours and 7 days, set in `[silence]` in `/etc/vigilant-canine/hub.toml`. Any message counts as
+  reporting, a heartbeat included; a host that has never reported is measured from its enrolment.
+- **Running it.** The unit (`crates/vc-hub/data/`) runs the hub as its own locked system user, with no capability and
+  no address family but IPv4 and IPv6; its CA and store are in a state directory only that user can read. The
+  commands (`enrol`, `hosts`, `remove`) run from a terminal as the same user, `sudo -u vigilant-canine-hub
+  vigilant-canine-hub enrol`, and refuse to run as root, which would leave files the daemon cannot read. They share
+  the store with the daemon through SQLite's locking, and the CA file is written once, by whichever process gets there
+  first.
 - **Off-host baselines.** Hosts report the hashes of their watched files at each verification pass; the hub keeps its
   own record and compares. Two hosts with the same package version should hold identical files, so the network also
   gives a cross-check no single host has: a file that differs from the same package's file on its siblings is
@@ -433,7 +449,7 @@ One Cargo workspace:
 | `vc-sensor`                | binary   | `vigilant-canined`                                           |
 | `vc-sensor-ebpf`           | eBPF     | Kernel-side programs (`GPL-2.0-only OR MIT`)                |
 | `vc-broker`                | binary   | `vigilant-canine-broker`                                     |
-| `vc-hub`                   | binary   | `vigilant-canine-hub`                                        |
+| `vc-hub`                   | binary   | `vigilant-canine-hub`: receiver, store, silence, enrolment   |
 | `vc-notify`                | binary   | `vigilant-canine-notify`                                     |
 | `vc-app`                   | binary   | `vigilant-canine`, the GTK app                               |
 | `vc-testbus`               | library  | Tests only: a private `dbus-daemon` and a stand-in polkit    |

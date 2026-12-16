@@ -1157,6 +1157,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vc-hub"
+version = "0.0.0"
+dependencies = [
+ "rusqlite",
+ "rustix",
+ "rustls",
+ "serde",
+ "toml",
+ "vc-link",
+ "vc-log",
+ "vc-proto",
+]
+
+[[package]]
 name = "vc-link"
 version = "0.0.0"
 dependencies = [

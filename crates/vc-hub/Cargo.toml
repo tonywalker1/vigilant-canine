@@ -1,0 +1,25 @@
+[package]
+name = "vc-hub"
+version = "0.0.0"
+description = "vigilant-canine-hub: the household's receiver, store and silence detector"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vigilant-canine-hub"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite = "0.43.0"
+rustix = { version = "1.1.6", features = ["fs", "process", "system"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+vc-link = { version = "0.0.0", path = "../vc-link" }
+vc-log = { version = "0.0.0", path = "../vc-log" }
+vc-proto = { version = "0.0.0", path = "../vc-proto" }

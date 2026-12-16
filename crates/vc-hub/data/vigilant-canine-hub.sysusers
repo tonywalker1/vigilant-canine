@@ -1,0 +1,3 @@
+# The hub's user, installed as /usr/lib/sysusers.d/vigilant-canine-hub.conf. Locked (u!): it is never logged into, only
+# reached with sudo -u for the hub's commands. Its home is the state directory, which the unit creates.
+u! vigilant-canine-hub - "Vigilant Canine household hub" /var/lib/vigilant-canine-hub
