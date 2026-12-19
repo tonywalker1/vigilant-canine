@@ -5,6 +5,10 @@
 //! host never heard from since enrolment is measured from its enrolment. Each quiet spell is reported once, when it
 //! passes the allowance, and its end once, when the host is next heard from.
 //!
+//! **A hub that was not listening says nothing yet.** Hosts could not report while the hub was off or suspended, and a
+//! clock set right by NTP, as on a Raspberry Pi with no clock of its own, makes hours pass in a moment. After either,
+//! every host would look silent ([`Vigil`]), so the hub first gives them [`GRACE`] to be heard from.
+//!
 //! Pure: the store thread supplies the hosts and the time.
 
 use std::time::Duration;
@@ -29,6 +33,46 @@ impl Default for Allowances {
             laptop: Duration::from_secs(7 * 24 * HOUR),
             server: Duration::from_secs(2 * HOUR),
         }
+    }
+}
+
+/// How long the hub listens before it calls any host silent. A broker that cannot reach the hub tries again at least
+/// every five minutes.
+pub const GRACE: Duration = Duration::from_secs(15 * 60);
+
+/// How far the two clocks may drift apart between looks without one of them having been set.
+const STEP: Duration = Duration::from_secs(60);
+
+/// The time by both clocks: the wall's, in Unix seconds, which can be set and which goes on while the hub is
+/// suspended or off; and one that only counts the time the hub has been running.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Moment {
+    pub wall: i64,
+    pub running: Duration,
+}
+
+/// Whether the hub has been listening, under a steady clock, for long enough to judge.
+#[derive(Debug, Default)]
+pub struct Vigil {
+    /// When this spell of listening began, and the last look at the clocks.
+    spell: Option<(Duration, Moment)>,
+}
+
+impl Vigil {
+    /// Looks at the clocks; true if the hub may call a host silent now.
+    pub fn look(&mut self, now: Moment) -> bool {
+        let began = match self.spell {
+            Some((began, last)) => {
+                let ran = i64::try_from((now.running - last.running).as_secs()).unwrap_or(i64::MAX);
+                match (now.wall - last.wall).abs_diff(ran) <= STEP.as_secs() {
+                    true => began,
+                    false => now.running,
+                }
+            }
+            None => now.running,
+        };
+        self.spell = Some((began, now));
+        now.running - began >= GRACE
     }
 }
 
@@ -79,6 +123,7 @@ mod tests {
             enrolled_at,
             last_seen,
             silent,
+            health: None,
         }
     }
 
@@ -128,5 +173,28 @@ mod tests {
         assert_eq!(spoken(Duration::from_secs(5 * 60)), "5 minutes");
         assert_eq!(spoken(Duration::from_secs(3 * 3600 + 59)), "3 hours");
         assert_eq!(spoken(Duration::from_secs(9 * 86_400)), "9 days");
+    }
+
+    #[test]
+    fn the_hub_judges_only_after_listening_for_a_while_under_a_steady_clock() {
+        let mut v = Vigil::default();
+        let grace = GRACE.as_secs();
+        let at = |wall: i64, running: u64| Moment {
+            wall,
+            running: Duration::from_secs(running),
+        };
+        assert!(!v.look(at(1_000_000, 50)), "just started");
+        assert!(!v.look(at(1_000_060, 110)));
+        assert!(
+            v.look(at(1_000_000 + grace as i64, 50 + grace)),
+            "it has listened for long enough"
+        );
+        // The clock is set three hours on, or the hub was suspended for them.
+        let t = 60 + grace;
+        assert!(!v.look(at(1_010_800 + t as i64, 50 + t)));
+        assert!(!v.look(at(1_010_800 + (t + 60) as i64, 50 + t + 60)));
+        assert!(v.look(at(1_010_800 + (t + grace) as i64, 50 + t + grace)));
+        // And back, to a time before the hub began.
+        assert!(!v.look(at(5, 50 + t + grace + 60)));
     }
 }

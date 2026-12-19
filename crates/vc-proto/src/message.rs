@@ -5,11 +5,18 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::time::Duration;
 
+use crate::health::Coverage;
 use crate::path::{Component, RawPath};
 
 /// Bumped whenever either enum below changes shape; postcard is not self-describing, so both ends must agree.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Both are in one package, so unlike the hub link (`hub`) this one speaks exactly one version.
+pub const PROTOCOL_VERSION: u16 = 2;
+
+/// The sensor says its `Coverage` at least this often, changed or not, so that a sensor that has hung is told from one
+/// with nothing to report.
+pub const PULSE: Duration = Duration::from_secs(60);
 
 /// The largest encoded message either side sends or accepts. A change with two paths of `PATH_MAX` fits.
 pub const MAX_MESSAGE: usize = 16 * 1024;
@@ -60,6 +67,8 @@ pub enum SensorMessage {
     Change(FileChange),
     /// The kernel lost events: everything watched must be re-verified.
     Overflow,
+    /// What is watched and what is not: right after `Hello`, whenever it changes, and every [`PULSE`].
+    Coverage(Coverage),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -141,6 +150,7 @@ mod tests {
             },
             change(),
             SensorMessage::Overflow,
+            SensorMessage::Coverage(Coverage::new(3, Vec::new())),
         ] {
             assert_eq!(decode::<SensorMessage>(&encode(&msg).unwrap()).unwrap(), msg);
         }

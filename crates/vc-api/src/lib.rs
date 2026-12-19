@@ -11,7 +11,7 @@ pub const NAME: &str = "io.github.tonywalker1.VigilantCanine1";
 /// knows to open the app when one is clicked.
 pub const APP_ID: &str = "io.github.tonywalker1.VigilantCanine";
 pub const PATH: &str = "/io/github/tonywalker1/VigilantCanine1";
-/// The polkit action that guards `ListAlerts` and `GetAlert`.
+/// The polkit action that guards `ListAlerts`, `GetAlert` and `GetHealth`.
 pub const READ: &str = "io.github.tonywalker1.VigilantCanine1.read";
 /// The polkit action that guards `Acknowledge`.
 pub const ACKNOWLEDGE: &str = "io.github.tonywalker1.VigilantCanine1.acknowledge";
@@ -19,7 +19,7 @@ pub const ACKNOWLEDGE: &str = "io.github.tonywalker1.VigilantCanine1.acknowledge
 /// The most alerts one `ListAlerts` reply carries, whatever the caller asks for.
 pub const LIST_LIMIT: u32 = 1000;
 
-pub use vc_proto::Severity;
+pub use vc_proto::{Health, Severity};
 
 /// One alert as it crosses the bus, D-Bus signature `(xsssaysbs)`. The closed sets travel as their names, so a
 /// client older than the broker reads a value it does not know as a string rather than failing to decode the reply.
@@ -40,16 +40,41 @@ pub struct WireAlert {
     pub created_at: String,
 }
 
+/// Whether the computer is being watched, D-Bus signature `(sua(ays))`.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, Type)]
+#[zbus(crate = "zbus::wire")]
+pub struct WireHealth {
+    /// A `Health` by name: `watching`, `partly` or `not_watching`.
+    pub state: String,
+    /// How many of the places configured are not watched; 0 when no sensor is running to say.
+    pub unwatched: u32,
+    /// Those places, or as many as the sensor could name.
+    pub gaps: Vec<WireGap>,
+}
+
+/// A place that is not watched.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, Type)]
+#[zbus(crate = "zbus::wire")]
+pub struct WireGap {
+    pub path: Vec<u8>,
+    /// For a person, and not markup.
+    pub reason: String,
+}
+
 #[proxy(
     interface = "io.github.tonywalker1.VigilantCanine1",
     default_service = "io.github.tonywalker1.VigilantCanine1",
     default_path = "/io/github/tonywalker1/VigilantCanine1"
 )]
 pub trait Broker {
-    /// The newest alerts first, at most `limit` of them, and never more than `LIST_LIMIT`.
+    /// At most `limit` alerts, and never more than `LIST_LIMIT`: the unacknowledged first, each kind newest first.
     fn list_alerts(&self, limit: u32) -> zbus::Result<Vec<WireAlert>>;
     fn get_alert(&self, id: i64) -> zbus::Result<WireAlert>;
     fn acknowledge(&self, id: i64) -> zbus::Result<()>;
+    fn get_health(&self) -> zbus::Result<WireHealth>;
+    /// What `get_health` answers has changed.
+    #[zbus(signal)]
+    fn health_changed(&self) -> zbus::Result<()>;
     /// An alert was stored. Only its id and severity: what it says needs `GetAlert`, which polkit guards.
     #[zbus(signal)]
     fn alert_raised(&self, id: i64, severity: String) -> zbus::Result<()>;

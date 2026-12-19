@@ -1,18 +1,19 @@
 //! The hub's pieces together on the loopback interface: enrolment as `vigilant-canine-hub enrol` runs it, the report
 //! listener and the store thread as the daemon runs them, and a host on the other end built from `vc_link`. The store
-//! thread's clock is the real one plus an offset the test can move, so silence needs no waiting.
+//! thread's clocks are the real ones plus an offset the test can move, so silence needs no waiting.
 
+use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::{ClientConnection, StreamOwned};
 use vc_hub::enrol::{self, Show};
 use vc_hub::service::{self, Input};
-use vc_hub::silence::Allowances;
+use vc_hub::silence::{Allowances, Moment};
 use vc_hub::store::{Kind, Store};
 use vc_hub::{ca_file, server};
 use vc_link::code::Code;
@@ -20,7 +21,7 @@ use vc_link::enrol::{EnrolError, Issued};
 use vc_link::frame::Framed;
 use vc_link::pki::Key;
 use vc_link::policy;
-use vc_proto::hub::{ForwardedAlert, HostMessage, HubMessage, MAX_MESSAGE, PROTOCOL_VERSION};
+use vc_proto::hub::{self, ForwardedAlert, HostMessage, HubMessage, MAX_MESSAGE, OLDEST_VERSION, PROTOCOL_VERSION};
 use vc_proto::path::RawPath;
 use vc_proto::{Category, Severity, Source};
 
@@ -75,11 +76,18 @@ impl Hub {
                 server: Duration::from_secs(2 * 3600),
                 ..Allowances::default()
             };
+            let started = Instant::now();
             service::serve(&store, inputs, &allow, move || {
-                enrol::now() + clock.load(Ordering::SeqCst)
+                let offset = clock.load(Ordering::SeqCst);
+                Moment {
+                    wall: enrol::now() + offset,
+                    running: started.elapsed() + Duration::from_secs(offset.try_into().unwrap()),
+                }
             })
             .unwrap();
         });
+        // The daemon looks for silent hosts as it starts, which is when its wait before judging begins.
+        input.send(Input::Tick).unwrap();
         let reports = input.clone();
         std::thread::spawn(move || server::serve(listener, tls, reports));
         Hub {
@@ -144,26 +152,20 @@ fn connect(hub: &Hub, host: &Host) -> Link {
 /// Waits until the store has recorded `name` as heard from at `at` or later, since the hub records a host's messages
 /// on its store thread, after it has answered them.
 fn heard(hub: &Hub, name: &str, at: i64) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let hosts = hub.store().hosts().unwrap();
         let host = hosts.iter().find(|h| h.name == name).expect("enrolled");
         if host.last_seen >= Some(at) {
             return;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{name} was never heard from at {at}"
-        );
+        assert!(Instant::now() < deadline, "{name} was never heard from at {at}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
 fn hello(link: &mut Link) {
-    link.send(&HostMessage::Hello {
-        version: PROTOCOL_VERSION,
-    })
-    .unwrap();
+    link.send(&hub::hello()).unwrap();
     assert_eq!(
         link.expect::<HubMessage>().unwrap(),
         HubMessage::Hello {
@@ -172,12 +174,17 @@ fn hello(link: &mut Link) {
     );
 }
 
+/// An alert whose `uid` is made from its id and path, as one the host made once has.
 fn alert(id: i64, path: &[u8]) -> HostMessage {
+    let mut uid = [0; 16];
+    uid[..8].copy_from_slice(&id.to_be_bytes());
+    uid[8..].iter_mut().zip(path).for_each(|(u, p)| *u = *p);
     HostMessage::Alert(ForwardedAlert {
+        uid,
         id,
         severity: Severity::Warning,
-        category: Category::FileIntegrity,
-        source: Source::Fanotify,
+        category: Category::FileIntegrity.into(),
+        source: Source::Fanotify.into(),
         path: Some(RawPath::new(path.to_vec()).unwrap()),
         summary: format!("Wrote {:?}", String::from_utf8_lossy(path)),
         created_at: "2026-12-15T10:00:00.000Z".into(),
@@ -210,24 +217,121 @@ fn a_removed_host_is_refused_at_its_next_connection() {
     let host = hub.enrol("laptop", Kind::Laptop).unwrap();
     assert!(hub.store().remove("laptop", enrol::now()).unwrap());
     let mut link = connect(&hub, &host);
-    link.send(&HostMessage::Hello {
-        version: PROTOCOL_VERSION,
-    })
-    .unwrap();
+    link.send(&hub::hello()).unwrap();
     assert!(refused(&mut link));
 }
 
 #[test]
-fn a_host_is_heard_only_after_it_says_hello_in_its_version() {
+fn an_alert_before_hello_is_refused() {
     let hub = Hub::start("hello");
     let host = hub.enrol("laptop", Kind::Laptop).unwrap();
     let mut early = connect(&hub, &host);
     early.send(&alert(1, b"/etc/a")).unwrap();
-    assert!(refused(&mut early), "an alert before hello");
-    let mut future = connect(&hub, &host);
-    future.send(&HostMessage::Hello { version: 99 }).unwrap();
-    assert!(refused(&mut future), "an unknown protocol version");
+    assert!(refused(&mut early));
     assert!(hub.store().alerts().unwrap().is_empty());
+}
+
+#[test]
+fn a_host_newer_than_the_hub_reports_in_the_hubs_version() {
+    let hub = Hub::start("newer");
+    let host = hub.enrol("laptop", Kind::Laptop).unwrap();
+    let mut link = connect(&hub, &host);
+    link.send(&HostMessage::Hello {
+        oldest: PROTOCOL_VERSION,
+        newest: PROTOCOL_VERSION + 7,
+    })
+    .unwrap();
+    let version = PROTOCOL_VERSION;
+    assert_eq!(link.expect::<HubMessage>().unwrap(), HubMessage::Hello { version });
+    link.send(&alert(1, b"/etc/a")).unwrap();
+    assert_eq!(link.expect::<HubMessage>().unwrap(), HubMessage::Stored { id: 1 });
+}
+
+#[test]
+fn a_host_with_no_version_in_common_is_told_which_the_hub_speaks() {
+    let hub = Hub::start("incompatible");
+    let host = hub.enrol("laptop", Kind::Laptop).unwrap();
+    let mut link = connect(&hub, &host);
+    link.send(&HostMessage::Hello {
+        oldest: PROTOCOL_VERSION + 1,
+        newest: PROTOCOL_VERSION + 2,
+    })
+    .unwrap();
+    assert_eq!(
+        link.expect::<HubMessage>().unwrap(),
+        HubMessage::Incompatible {
+            oldest: OLDEST_VERSION,
+            newest: PROTOCOL_VERSION
+        }
+    );
+    assert!(refused(&mut link), "and the hub closes the connection");
+    assert_eq!(hub.store().hosts().unwrap()[0].last_seen, None, "it has not reported");
+}
+
+#[test]
+fn a_host_whose_alerts_are_numbered_from_one_again_loses_none() {
+    let hub = Hub::start("again");
+    let host = hub.enrol("laptop", Kind::Laptop).unwrap();
+    let mut link = connect(&hub, &host);
+    hello(&mut link);
+    // The host's database was lost after the first; its enrolment, in a file of its own, was not.
+    for path in [&b"/etc/old"[..], b"/etc/cron.d/evil"] {
+        link.send(&alert(1, path)).unwrap();
+        assert_eq!(link.expect::<HubMessage>().unwrap(), HubMessage::Stored { id: 1 });
+    }
+    let said: Vec<String> = hub.store().alerts().unwrap().into_iter().map(|a| a.3).collect();
+    assert_eq!(said, ["Wrote \"/etc/old\"", "Wrote \"/etc/cron.d/evil\""]);
+}
+
+#[test]
+fn strangers_holding_connections_do_not_keep_a_host_from_reporting() {
+    let hub = Hub::start("strangers");
+    let host = hub.enrol("laptop", Kind::Laptop).unwrap();
+    // No certificate: each begins a TLS record and then sends a byte now and then, so no read ever times out.
+    let strangers: Vec<TcpStream> = (0..200)
+        .map(|_| {
+            let mut s = TcpStream::connect(hub.report).unwrap();
+            s.write_all(&[0x16, 3, 1, 2, 0]).unwrap();
+            s
+        })
+        .collect();
+    std::thread::spawn(move || {
+        loop {
+            for mut s in &strangers {
+                let _ = s.write_all(&[1]);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    for n in 1..=20 {
+        let mut link = connect(&hub, &host);
+        hello(&mut link);
+        link.send(&alert(n, b"/etc/a")).unwrap();
+        assert_eq!(link.expect::<HubMessage>().unwrap(), HubMessage::Stored { id: n });
+    }
+}
+
+#[test]
+fn a_stranger_is_cut_off_however_it_paces_itself() {
+    let hub = Hub::start("drip");
+    let mut s = TcpStream::connect(hub.report).unwrap();
+    s.write_all(&[0x16, 3, 1, 2, 0]).unwrap();
+    let start = Instant::now();
+    while s.write_all(&[1]).is_ok() {
+        assert!(start.elapsed() < server::HELLO * 2, "still held");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_host_with_nothing_to_say_is_not_cut_off_as_a_stranger_is() {
+    let hub = Hub::start("quiet");
+    let host = hub.enrol("pi", Kind::Server).unwrap();
+    let mut link = connect(&hub, &host);
+    hello(&mut link);
+    std::thread::sleep(server::HELLO + Duration::from_secs(1));
+    link.send(&alert(1, b"/etc/a")).unwrap();
+    assert_eq!(link.expect::<HubMessage>().unwrap(), HubMessage::Stored { id: 1 });
 }
 
 #[test]
@@ -258,7 +362,7 @@ fn a_host_gone_quiet_is_reported_and_so_is_its_return() {
     hub.input.send(Input::Tick).unwrap();
     let mut link = connect(&hub, &host);
     hello(&mut link);
-    link.send(&HostMessage::Heartbeat).unwrap();
+    link.send(&HostMessage::Heartbeat { health: None }).unwrap();
 
     // The store thread handles input in order; once it has stored this alert, it has handled everything before it.
     link.send(&alert(1, b"/etc/a")).unwrap();
@@ -286,7 +390,7 @@ fn a_heartbeat_on_an_open_connection_counts_as_reporting() {
     // Three hours into one connection, with nothing to report but a heartbeat.
     hub.offset.store(3 * 3600, Ordering::SeqCst);
     let beat = enrol::now() + 3 * 3600;
-    link.send(&HostMessage::Heartbeat).unwrap();
+    link.send(&HostMessage::Heartbeat { health: None }).unwrap();
     heard(&hub, "pi", beat);
     hub.input.send(Input::Tick).unwrap();
     link.send(&alert(1, b"/etc/a")).unwrap();

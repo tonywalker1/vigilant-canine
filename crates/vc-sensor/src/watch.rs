@@ -4,14 +4,17 @@
 
 use std::fmt;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+
+use vc_proto::{PathError, RawPath};
 
 #[derive(Debug)]
 pub enum WatchError {
     NotAbsolute(PathBuf),
     /// `..` would make the prefix test meaningless: `/etc/../home` is not under `/etc`.
     ParentComponent(PathBuf),
-    Io(PathBuf, io::Error),
+    NotAPath(PathBuf, PathError),
 }
 
 impl fmt::Display for WatchError {
@@ -19,12 +22,64 @@ impl fmt::Display for WatchError {
         match self {
             WatchError::NotAbsolute(p) => write!(f, "watched path {} is not absolute", p.display()),
             WatchError::ParentComponent(p) => write!(f, "watched path {} contains '..'", p.display()),
-            WatchError::Io(p, e) => write!(f, "watched path {}: {e}", p.display()),
+            WatchError::NotAPath(p, e) => write!(f, "watched path {} cannot be one: {e}", p.display()),
         }
     }
 }
 
 impl std::error::Error for WatchError {}
+
+/// A path as the configuration names it: absolute and normalised, whether or not anything is there.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ConfiguredPath(RawPath);
+
+impl ConfiguredPath {
+    pub fn new(configured: &Path) -> Result<Self, WatchError> {
+        if !configured.is_absolute() {
+            return Err(WatchError::NotAbsolute(configured.to_owned()));
+        }
+        let mut path = PathBuf::from("/");
+        for c in configured.components() {
+            match c {
+                Component::RootDir | Component::CurDir => {}
+                Component::Normal(s) => path.push(s),
+                Component::ParentDir => return Err(WatchError::ParentComponent(configured.to_owned())),
+                Component::Prefix(_) => unreachable!("no path prefixes on Unix"),
+            }
+        }
+        RawPath::new(path.as_os_str().as_bytes())
+            .map(ConfiguredPath)
+            .map_err(|e| WatchError::NotAPath(configured.to_owned(), e))
+    }
+
+    pub fn raw(&self) -> &RawPath {
+        &self.0
+    }
+
+    /// Where the path leads now. The answer changes as filesystems are mounted and symlinks made, so the sensor asks
+    /// again whenever it may have.
+    pub fn locate(&self) -> io::Result<WatchedPath> {
+        // Canonicalise the longest prefix that exists, and keep the rest as written.
+        let mut head = self.0.as_path();
+        let mut tail = Vec::new();
+        loop {
+            match std::fs::canonicalize(head) {
+                Ok(real) => {
+                    let path = tail.iter().rev().fold(real.clone(), |p: PathBuf, s| p.join(s));
+                    return Ok(WatchedPath { path, existing: real });
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let (Some(parent), Some(name)) = (head.parent(), head.file_name()) else {
+                        return Err(e);
+                    };
+                    tail.push(name);
+                    head = parent;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
 
 /// One watched path: absolute, normalised, and canonical as far as it exists. The kernel reports real paths, so a
 /// path configured through a symlink (on merged-/usr Debian, `/bin` is one) would otherwise never match. The part that
@@ -32,41 +87,11 @@ impl std::error::Error for WatchError {}
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct WatchedPath {
     path: PathBuf,
-    /// The longest part of `path` that existed when it was configured: the filesystem to mark.
+    /// The longest part of `path` that existed when it was located: the filesystem to mark.
     existing: PathBuf,
 }
 
 impl WatchedPath {
-    pub fn new(configured: &Path) -> Result<Self, WatchError> {
-        if !configured.is_absolute() {
-            return Err(WatchError::NotAbsolute(configured.to_owned()));
-        }
-        let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
-        for c in configured.components() {
-            match c {
-                Component::RootDir | Component::CurDir => {}
-                Component::Normal(s) => parts.push(s),
-                Component::ParentDir => return Err(WatchError::ParentComponent(configured.to_owned())),
-                Component::Prefix(_) => unreachable!("no path prefixes on Unix"),
-            }
-        }
-        // Canonicalise the longest prefix that exists, and keep the rest as written.
-        for split in (0..=parts.len()).rev() {
-            let head: PathBuf = std::iter::once(std::ffi::OsStr::new("/"))
-                .chain(parts[..split].iter().copied())
-                .collect();
-            match std::fs::canonicalize(&head) {
-                Ok(real) => {
-                    let path = parts[split..].iter().fold(real.clone(), |p, s| p.join(s));
-                    return Ok(WatchedPath { path, existing: real });
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(WatchError::Io(head, e)),
-            }
-        }
-        unreachable!("/ always exists")
-    }
-
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -85,15 +110,14 @@ impl WatchedPath {
 pub struct WatchSet(Vec<WatchedPath>);
 
 impl WatchSet {
-    pub fn new<P: AsRef<Path>>(configured: impl IntoIterator<Item = P>) -> Result<Self, WatchError> {
+    pub fn new(located: impl IntoIterator<Item = WatchedPath>) -> Self {
         let mut set = Vec::new();
-        for p in configured {
-            let w = WatchedPath::new(p.as_ref())?;
+        for w in located {
             if !set.contains(&w) {
                 set.push(w);
             }
         }
-        Ok(WatchSet(set))
+        WatchSet(set)
     }
 
     pub fn covers(&self, p: &Path) -> bool {
@@ -109,6 +133,14 @@ impl WatchSet {
 mod tests {
     use super::*;
 
+    fn at(p: impl AsRef<Path>) -> WatchedPath {
+        ConfiguredPath::new(p.as_ref()).unwrap().locate().unwrap()
+    }
+
+    fn set(paths: &[&str]) -> WatchSet {
+        WatchSet::new(paths.iter().map(at))
+    }
+
     fn temp(test: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("vc-watch-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -118,28 +150,28 @@ mod tests {
 
     #[test]
     fn coverage_is_by_component() {
-        let w = WatchSet::new(["/etc"]).unwrap();
+        let w = set(&["/etc"]);
         assert!(w.covers(Path::new("/etc")));
         assert!(w.covers(Path::new("/etc/passwd")));
         assert!(!w.covers(Path::new("/etcx/passwd")));
         assert!(!w.covers(Path::new("/var/etc")));
-        assert!(WatchSet::new(["/"]).unwrap().covers(Path::new("/anything/at/all")));
+        assert!(set(&["/"]).covers(Path::new("/anything/at/all")));
     }
 
     #[test]
     fn configured_paths_are_normalised() {
-        let w = WatchedPath::new(Path::new("/etc//./ssh/")).unwrap();
-        assert_eq!(w.path(), Path::new("/etc/ssh"));
+        let w = ConfiguredPath::new(Path::new("/etc//./ssh/")).unwrap();
+        assert_eq!(w.raw().as_path(), Path::new("/etc/ssh"));
     }
 
     #[test]
     fn relative_and_parent_paths_are_refused() {
         assert!(matches!(
-            WatchedPath::new(Path::new("etc")),
+            ConfiguredPath::new(Path::new("etc")),
             Err(WatchError::NotAbsolute(_))
         ));
         assert!(matches!(
-            WatchedPath::new(Path::new("/etc/../home")),
+            ConfiguredPath::new(Path::new("/etc/../home")),
             Err(WatchError::ParentComponent(_))
         ));
     }
@@ -149,7 +181,7 @@ mod tests {
         let d = temp("symlink");
         std::fs::create_dir(d.join("real")).unwrap();
         std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
-        let w = WatchedPath::new(&d.join("link")).unwrap();
+        let w = at(d.join("link"));
         assert_eq!(w.path(), d.join("real"));
         assert!(w.covers(&d.join("real/f")), "the kernel reports the real path");
         std::fs::remove_dir_all(&d).unwrap();
@@ -160,7 +192,7 @@ mod tests {
         let d = temp("missing");
         std::fs::create_dir(d.join("real")).unwrap();
         std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
-        let w = WatchedPath::new(&d.join("link/autostart/later")).unwrap();
+        let w = at(d.join("link/autostart/later"));
         assert_eq!(w.existing(), d.join("real"));
         assert_eq!(w.path(), d.join("real/autostart/later"));
         std::fs::remove_dir_all(&d).unwrap();
@@ -168,7 +200,26 @@ mod tests {
 
     #[test]
     fn duplicates_collapse() {
-        let w = WatchSet::new(["/etc", "/etc/", "/etc/."]).unwrap();
+        let w = set(&["/etc", "/etc/", "/etc/."]);
         assert_eq!(w.iter().count(), 1);
+    }
+
+    #[test]
+    fn where_a_path_leads_is_asked_anew_each_time() {
+        let d = temp("again");
+        let configured = ConfiguredPath::new(&d.join("config/autostart")).unwrap();
+        assert_eq!(configured.locate().unwrap().existing(), d);
+        std::fs::create_dir_all(d.join("elsewhere/autostart")).unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), d.join("config")).unwrap();
+        assert_eq!(configured.locate().unwrap().path(), d.join("elsewhere/autostart"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_path_that_leads_nowhere_is_an_error_not_a_guess() {
+        let d = temp("loop");
+        std::os::unix::fs::symlink(d.join("loop"), d.join("loop")).unwrap();
+        assert!(ConfiguredPath::new(&d.join("loop/x")).unwrap().locate().is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -1,6 +1,6 @@
 # Vigilant Canine — Architecture
 
-This is the design for the Rust rewrite, on the `rust-rewrite` branch. The C++ implementation it replaces, with the
+This is the design for the Rust rewrite. The C++ implementation it replaces, with the
 `README.md` and `docs/plans/` that described it, is at the tag `cpp-final`; where they disagree with this file, this
 file wins.
 
@@ -39,11 +39,15 @@ What it is for:
   running, security updates left unapplied.
 - **A machine that goes quiet.**
 
-What it cannot do: an attacker with root on a host can stop that host's daemon, and, given time, make its local
-records say anything. Every monitor has this property — a cable can be unplugged, a proxy turned off — and the answer
-is not to give up but to make the attack visible somewhere else. Here that is the hub (below): a host that stops
-reporting is itself an alert, and the hub keeps its own copy of what each host's files looked like, so changing the
-local record does not change the hub's.
+What it cannot do: an attacker with root on a host can stop that host's daemon, make its local records say anything,
+and, with the broker's key, go on sending the hub heartbeats that say all is well. So silence and reported health catch
+a machine that is off, broken or carelessly attacked, not a careful attacker with root. What the hub does guarantee is
+narrower and still worth having: **an alert already sent cannot be recalled**. The attack has to be noticed, and sent,
+before root is complete, which is why the sensor sends at once and why the high-value paths are the ones an attacker
+needs on the way to root. Once built, off-host baselines add a second such record.
+
+For the same reason **acknowledging an alert never hides it on the hub**. Whoever administers a host, or has taken it
+over, can acknowledge its alerts there; that is a note on the host's own copy, and the hub's is unaffected.
 
 It detects; it does not prevent. Prevention is a possible future (see eBPF below), not a goal of this design.
 
@@ -109,11 +113,20 @@ would carry every write on the filesystem across the socket to be discarded ther
 when read, as far as they exist, because the kernel reports real paths and `/bin` is a symlink on a merged-`/usr`
 system; the part that does not exist yet is kept as written, so a directory created later is watched.
 
-While no broker is connected the sensor reads and discards changes; the broker verifies everything watched each
-time it connects, so nothing is lost but the individual reports. A broker that does not read for five seconds is
-dropped, so it cannot stall root. Not yet: `Rescan` and `Reload` are accepted and logged but do nothing, and each
-filesystem's handles are resolved through the first watched directory on it, which gives wrong paths for a watched
-directory that is a bind mount of a subtree (unmeasured).
+While no broker is connected the sensor reads and discards changes. The verification scan (below, "File integrity") is
+to make that safe, by running each time a broker connects; **it is not built, so today such a change goes unreported**,
+as does one lost when the kernel's queue overflows. A broker that does not read for five seconds is dropped, so it
+cannot stall root. Not yet: `Rescan` and `Reload` are accepted and logged but do nothing, and each filesystem's handles
+are resolved through the first watched directory on it, which gives wrong paths for a watched directory that is a bind
+mount of a subtree (unmeasured). The resolver keeps that directory open, so a filesystem the sensor watches cannot be
+unmounted except lazily, or by stopping the sensor.
+
+**Coverage** (built 2026-12-18). The sensor says which configured places it watches and, for each it cannot, why. It
+says so when the broker connects, when it changes, and every minute, and a broker that hears nothing for three minutes
+takes the sensor to have hung and reconnects. One place that cannot be watched, such as a btrfs subvolume, is a reported
+gap; before, the sensor refused to start and the host had nothing. The sensor looks again whenever the host's mounts
+change, so a home directory mounted at login is marked then, where the first sensor stayed on the empty directory
+underneath. A place that does not exist yet is no gap: the filesystem it will appear on is watched.
 
 ### vigilant-canine-broker — the local service (decided, 2026-12-06)
 
@@ -127,15 +140,16 @@ Runs as a dedicated system user with a `StateDirectory` and membership in `syste
   and acknowledging them are polkit actions, so access follows the distribution's own admin policy rather than socket
   file modes. This replaces the HTTP-over-Unix-socket API: no browser can reach a Unix socket, and D-Bus with polkit
   is how firewalld, fwupd and NetworkManager present themselves to their user interfaces.
-- **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a
-  laptop that was asleep or away catches up when it returns. Built for alerts (`crates/vc-broker/src/hub_link.rs`):
-  each alert carries a `forwarded` mark, set only once the hub answers `Stored` for it, so the store is the queue and
-  an alert interrupted in flight is sent again and stored once. Alerts from before enrolment are forwarded too, so a
-  host enrolled late gives the hub its history. With nothing to send, the link says `Heartbeat` every five minutes;
-  a failed connection is retried after 5 seconds, doubling to 5 minutes. A host is enrolled from a terminal, as the
-  broker's user, with the code the hub shows: `sudo -u vigilant-canine vigilant-canine-broker enrol HUB CODE`. The
-  result is one 0600 file in the state directory (the hub's name, the CA, the host's certificate and key), which the
-  running broker looks for once a minute, so enrolling needs no restart.
+- **The hub client**: forwards alerts and periodic summaries, queueing on disk while the hub is unreachable, so a laptop
+  that was asleep or away catches up when it returns. Built for alerts (`crates/vc-broker/src/hub_link.rs`): each alert
+  carries a `forwarded` mark, set only once the hub answers `Stored` for it, so the store is the queue and an alert
+  interrupted in flight is sent again and stored once. A hub that speaks no version this broker does is logged and
+  retried, and the alerts wait. Alerts from before enrolment are forwarded too, so a host enrolled late gives the hub
+  its history. With nothing to send, the link says `Heartbeat` every five minutes, with the host's settled health, and
+  at once when that changes; a failed connection is retried after 5 seconds, doubling to 5 minutes. A host is enrolled
+  from a terminal, as the broker's user, with the code the hub shows: `sudo -u vigilant-canine vigilant-canine-broker
+  enrol HUB CODE`. The result is one 0600 file in the state directory (the hub's name, the CA, the host's certificate
+  and key), which the running broker looks for once a minute, so enrolling needs no restart.
 
 **Its inputs run on threads** (decided, 2026-12-07): one per input — the sensor link now, D-Bus, the journal and the hub
 client as they arrive — each passing what it receives over a channel to the one thread that owns the SQLite connection.
@@ -148,14 +162,22 @@ with less around it for TLS and timers).
 
 The broker connects to the sensor and believes the socket only if `SO_PEERCRED` says root holds it. A sensor that has
 not started, or has restarted, is waited for with a backoff from half a second to thirty. In this first slice each
-change the sensor sends is stored as one alert; rules and deduplication come with step 2.
+change the sensor sends is stored as one alert; rules and deduplication come later ("Order of work").
 
-**The local API** (built 2026-12-14): `ListAlerts(u limit)`, `GetAlert(x id)` and `Acknowledge(x id)` on
-`/io/github/tonywalker1/VigilantCanine1`, each guarded by a polkit action (`...VigilantCanine1.read`,
-`...acknowledge`), and the signal `AlertRaised(x id, s severity)`. An alert crosses the bus as `(xsssaysbs)`, its path
-as bytes, since a D-Bus string must be UTF-8. polkit is asked with the caller's unique bus name as the subject, may
-prompt only if the caller's message allows interactive authorisation, and a broker that cannot reach polkit refuses.
-Two decisions (2026-12-14):
+**This host's health** (built 2026-12-18) is whether there is a sensor and what it covers: `watching`, `partly` or
+`not_watching`. Before this, a stopped sensor left the broker, its heartbeats and the app all saying that everything
+was well. The broker keeps two views of it. The current one changes at once and is what the app shows. The settled one
+changes only when a state has lasted a minute, and is what raises an alert (category `monitoring`, source `broker`) and
+goes to the hub, so a sensor restarted by an upgrade is not reported, and one that keeps crashing is, however briefly it
+returns each time. Trouble already reported is not reported again because the broker restarted.
+
+**The local API** (built 2026-12-14): `ListAlerts(u limit)`, which returns the unacknowledged first so that no number of
+others can hide one, `GetAlert(x id)` and `Acknowledge(x id)`, and since 2026-12-18 `GetHealth()`, on
+`/io/github/tonywalker1/VigilantCanine1`, each guarded by a polkit action (`...VigilantCanine1.read`, `...acknowledge`),
+and the signals `AlertRaised(x id, s severity)` and `HealthChanged()`, which is a cue to ask. An alert crosses the bus
+as `(xsssaysbs)`, its path as bytes, since a D-Bus string must be UTF-8. polkit is asked with the caller's unique bus
+name as the subject, may prompt only if the caller's message allows interactive authorisation, and a broker that cannot
+reach polkit refuses. Two decisions (2026-12-14):
 
 - **Administrators read and acknowledge without a prompt; everyone else is asked for an administrator's password.**
   A polkit rule grants the groups that hold sudo (`sudo`, `wheel`) in a local, active session; the actions' defaults
@@ -208,17 +230,32 @@ hosts open no listening port at all, and the code that parses network input is n
   rebuild.
 - **Store-and-forward receiver**, with its own SQLite store of every host's alerts (built in `crates/vc-hub`). TLS
   admits any certificate the CA issued; the store then decides, by the certificate's SHA-256 fingerprint, whether it
-  still belongs to an enrolled host, so removing a host takes effect at its next connection. An alert is kept under the
-  host's own id beside the hub's, unique per host, and acknowledged with `Stored` only once it is committed, so a
-  broker that resends after a lost acknowledgement stores nothing twice. The hub's own alerts carry a category
-  (`silence`) and a source (`hub`) that `vc_proto` does not define, so no host can forward one that looks like the
-  hub's.
+  still belongs to an enrolled host, so removing a host takes effect at its next connection. An alert is acknowledged
+  with `Stored` only once it is committed. It is known by its `uid`, 16 random bytes the broker's store gives it, so one
+  resent after a lost acknowledgement is stored once. The first hub went by the host's own row number, which begins
+  again when a host loses its database or restores a backup: it then answered `Stored` for new alerts and kept none of
+  them (fixed 2026-12-18). The hub's own alerts carry a category (`silence`) and a source (`hub`) that it accepts from
+  no host.
+- **Versions** (built 2026-12-18). Hosts and hub are upgraded at different times, so each side opens with the range of
+  protocol versions it speaks and they use the newest both do. With none in common the hub says so before closing, and
+  both ends log it with the versions each speaks. A category or source is a checked name, not a closed set, so a hub
+  stores one it has never heard of and an older hub does not stop a newer host from reporting. The bytes of the opening
+  messages are held by a test, since they can never change.
+- **Strangers at the door** (built 2026-12-18). Anyone on the LAN can connect; only an enrolled host can prove itself.
+  Connections not yet proved are counted apart, at most 32 and at most 8 from one address, each with ten seconds in all
+  to finish however it paces itself, and a new one closes the oldest instead of being refused. An enrolled host holds
+  one connection, the latest. The first hub had one limit of 64 for both, and 64 silent connections kept every host out
+  for as long as they cared to. Enrolment still serves one connection at a time, with five seconds for each to begin,
+  so while a code is live a persistent stranger can hold it up, though not learn or spend the code without guessing.
 - **Silence detection** (built in `crates/vc-hub`). A host that has not reported for longer than its allowance raises a
   warning on the hub, once, and an informational alert when it reports again. This is what turns "root can stop the
   daemon" from invisible to visible. The allowance follows the kind of host, given at enrolment (`enrol --kind`): a
   server should never be quiet, a desktop may be off overnight, a laptop may be away for a week, so the defaults are
   2 hours, 16 hours and 7 days, set in `[silence]` in `/etc/vigilant-canine/hub.toml`. Any message counts as
-  reporting, a heartbeat included; a host that has never reported is measured from its enrolment.
+  reporting, a heartbeat included; a host that has never reported is measured from its enrolment. The hub calls nobody
+  silent until it has itself been listening for fifteen minutes under a steady clock, so a hub that was off, suspended
+  or had its clock set does not report every host at once (2026-12-18). `hosts` also shows a host that reports but is
+  not, or only partly, watched.
 - **Running it.** The unit (`crates/vc-hub/data/`) runs the hub as its own locked system user, with no capability and
   no address family but IPv4 and IPv6; its CA and store are in a state directory only that user can read. The
   commands (`enrol`, `hosts`, `remove`) run from a terminal as the same user, `sudo -u vigilant-canine-hub
@@ -318,8 +355,29 @@ with `open_by_handle_at`, replacing the C++ code's mount marks. A filesystem mar
 namespace it came through, and DFID_NAME reports creations, deletions and renames, which mount marks cannot ask for.
 
 Real-time events say *that* something changed. A paced verification scan, battery-aware as in the C++ scanner, says
-whether the content still matches: against the package manager's records for packaged files (`dpkg`'s md5sums,
-`rpm`'s SHA-256 digests), and against the sensor's own BLAKE3 baseline for everything else.
+whether the content still matches. It is not built yet. Two decisions (2026-12-18):
+
+- **The sensor hashes; the broker stores and compares.** Only root can read every watched file, and the sensor is the
+  only root process, so it walks the watched places and sends each file's BLAKE3 hash and metadata. It keeps no record
+  and passes no judgement: the baseline, the package manager's records (`dpkg`'s md5sums, `rpm`'s SHA-256 digests) and
+  the comparison are the broker's. The scan runs when a broker connects and after a queue overflow, as well as on its
+  timer, and it is what finds a change the events missed. Rejected: a baseline in the sensor (a database, package
+  formats and policy as root) and the broker reading files itself (it would need to read every user's home).
+- **An upgrade is one entry, not thousands.** When watched files change while the package manager runs, the broker waits
+  for it to finish, checks the changed files against its records, and shows one "software updated" entry for those that
+  match; any that does not match is an alert as usual. Measured on 2026-12-18: 1,000 files replaced as `dpkg` does it
+  send 5,000 messages, each an alert today. Rejected: ignoring changes while the package manager runs, which would give
+  an attacker a time to act in.
+
+**Known flaws in the events** (measured in the VM, 2026-12-18; each is held by a test in
+`crates/vc-sensor/tests/known_flaws_vm.rs` that its fix must turn round):
+
+- **Renaming a parent** of a watched place, writing into it under its other name and renaming it back puts a file in
+  `~/.config/autostart` with nothing reported, because neither name of the rename is under a watched path.
+- **A write through a hard link** made outside the watched places changes a watched file with nothing reported.
+- **Deleting an unwatched tree** reports changes whose directory was gone before it could be resolved.
+- **An overflow of the queue, or a time without a broker**, loses the changes in it. Any user can cause the first:
+  200,000 rounds of create, write and delete in 2.5 seconds did it three times.
 
 **Measured** in a virtme-ng VM booting Debian 13's kernel 6.12.118, on throwaway ext4, xfs and btrfs filesystems
 (`spikes/fanotify-fid/`; `run.sh` reproduces it, and the full output is beside it):
@@ -363,7 +421,7 @@ A directory handle names nothing once the directory is gone: `open_by_handle_at`
 the directory is removed, or from a path remembered for that handle earlier; the sensor will keep such a cache,
 invalidated by the rename and delete events that change it.
 
-Not yet measured: kernels other than 6.12, overlayfs (container storage), and behaviour under load (`FAN_Q_OVERFLOW`).
+Not yet measured: kernels other than 6.12, and overlayfs (container storage).
 
 ### Logs — the systemd journal (proposed)
 
@@ -430,7 +488,8 @@ C++ schema carries over table by table as the broker comes to use each, with the
 table of eBPF process events; paths are stored as `BLOB`, since a Linux path is bytes, not UTF-8; each closed set
 (severity, category, source) is `CHECK`ed; and the version lives in `PRAGMA user_version` instead of a `schema_version`
 table. `alerts` has moved so far (`crates/vc-broker/src/store.rs`). Retention defaults (90 days for alerts, 30 for event
-detail), startup-and-periodic pruning, and NOCOW on the state directory all carry over unchanged.
+detail), startup-and-periodic pruning, and NOCOW on the state directory all carry over unchanged. None of the three is
+built yet: both stores grow without limit, and the hub has no quota for a host that floods it.
 
 ## Configuration
 
@@ -472,7 +531,7 @@ One Cargo workspace:
 | Crate                      | Kind     | Purpose                                                     |
 |----------------------------|----------|-------------------------------------------------------------|
 | `vc-proto`                 | library  | Event and alert types; sensor↔broker and broker↔hub messages |
-| `vc-link`                  | library  | Broker↔hub TLS policy, certificates, framing and enrolment   |
+| `vc-link`                  | library  | Broker↔hub TLS policy, certificates, framing, deadlines, enrolment |
 | `vc-api`                   | library  | The broker's D-Bus API: names, severity, the wire alert, a client proxy |
 | `vc-log`                   | library  | stderr logging with sd-daemon priority prefixes              |
 | `vc-sqlite`                | library  | Opening and migrating the broker's and the hub's stores      |
@@ -497,8 +556,17 @@ with a thin slice through all of them, and the slice is then deepened.
 1. **One event, end to end**: a write to a watched file, seen by the sensor (with its VM test), stored by the broker,
    signalled on D-Bus, posted by the notifier, forwarded to a hub enrolled by word code over mutual TLS, with silence
    detection on the hub and a minimal app window. Installed from `cargo-deb` packages on a development host and one
-   libvirt guest.
-2. **Deepen**: journal rules, eBPF, posture, off-host baselines and cross-host comparison, the real UI.
+   libvirt guest. Every component is built, and the packages and their installation wait for step 5.
+2. **The protocol and the hub**, before more hosts depend on them: health and coverage, version agreement, `uid`,
+   connection limits, the hub's grace period. Built 2026-12-18.
+3. **The verification scan**, with the fixes for renamed parents and hard links.
+4. **Upgrades as one entry**, deduplication, retention and quotas.
+5. **The hub's mail**, then the two items left of step 1:
+   - **TODO:** the `cargo-deb` packages. The broker's unit must allow `AF_INET` and `AF_INET6` for its hub link.
+   - **TODO:** installing them on a development host and one libvirt guest, the test VM.
+6. **Deepen**: journal rules, posture, off-host baselines and cross-host comparison, the household view, and eBPF last.
+
+Steps 2 to 6 were one step, "deepen", until a review of the whole on 2026-12-18 put them in this order.
 
 Rejected: building up from the sensor (the hub protocol and enrolment would be exercised last, after everything beneath
 them had set around guesses) and hub first (silence detection is the part the author's network already has).
@@ -513,6 +581,8 @@ design, a sensor without a test that provokes the real kernel event and asserts 
   root and must not need it on the developer's machine. `scripts/vm-test.sh` runs every `#[ignore]` test in the
   workspace that way, against throwaway ext4, xfs and btrfs filesystems, and fails if any test does.
 - **Hub tests** use real libvirt guests on the development host, enrolled and reporting over the network.
+- **A flaw found and not yet fixed is a test too**, in a `known_flaws` file: it asserts the right behaviour and is
+  marked `#[should_panic(expected = "KNOWN FLAW: ...")]`, so the fix makes it fail until the mark is taken off.
 - Unit tests remain for rule evaluation, parsing and storage, where a mock is not hiding the thing under test.
 
 ## What carries over from the C++ tree
@@ -566,6 +636,9 @@ part at parity, and moving it to `legacy/cpp/`.
 | 2026-12-15 | The hub listens for enrolment on a second port, open only while a code is live.         |
 | 2026-12-16 | The app opens on this computer's status, then its alerts; a viewer adds a host list.    |
 | 2026-12-16 | The app reads alerts unprompted; only Unlock and Acknowledge, both clicks, may prompt.  |
+| 2026-12-18 | The sensor hashes watched files; the broker stores the baseline and compares.           |
+| 2026-12-18 | An upgrade is checked against the package manager's records and shown as one entry.     |
+| 2026-12-18 | Order after the review: protocol and hub, scan, upgrades, mail and packages, the rest.  |
 
 ## Open decisions
 

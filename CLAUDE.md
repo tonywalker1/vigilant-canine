@@ -11,7 +11,8 @@ Proposed choices are open to challenge.
 
 ## State of the work
 
-The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0) and the start of step 1: the sensor
+The Rust rewrite has its decisions, one measurement (`spikes/fanotify-fid/`, step 0), every component of step 1 and the
+protocol and hub work of step 2: the sensor
 in `crates/vc-sensor` (`vigilant-canined`: fanotify, filtering to the configured paths, and its end of the broker link),
 the broker in `crates/vc-broker` (the sensor link, the SQLite alert store and its D-Bus API, guarded by polkit, and its
 hub link), the notifier in `crates/vc-notify`, the messages and alert types the processes share in `crates/vc-proto`,
@@ -24,8 +25,9 @@ source of ideas, not a parity target.
 `carried-over/` holds the data worth keeping from it, with the defects each file has; absorb a file, or the part of one
 a crate now uses, into that crate, fix its defects on the way, and remove what was absorbed in the same commit.
 
-Work follows "Order of work" in the architecture doc: measure fanotify first (done), then one event end to end through
-every component, then deepen.
+Work follows "Order of work" in the architecture doc; the verification scan is next. Flaws known and not yet fixed are
+tests in `crates/vc-broker/tests/known_flaws.rs` and `crates/vc-sensor/tests/known_flaws_vm.rs`, marked `should_panic`:
+a fix takes the mark off and moves the test to where it belongs.
 
 ## Coding principles
 

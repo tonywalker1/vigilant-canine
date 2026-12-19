@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::broker_link::BrokerUid;
-use crate::watch::{WatchError, WatchSet};
+use crate::watch::{ConfiguredPath, WatchError};
 
 pub const DEFAULT_PATH: &str = "/etc/vigilant-canine/config.toml";
 const DEFAULT_SOCKET: &str = "/run/vigilant-canine/sensor.sock";
@@ -17,7 +17,7 @@ const DEFAULT_BROKER_USER: &str = "vigilant-canine";
 
 #[derive(Debug)]
 pub struct Config {
-    pub watch: WatchSet,
+    pub watch: Vec<ConfiguredPath>,
     pub broker_user: String,
     pub socket: PathBuf,
 }
@@ -76,8 +76,15 @@ impl Config {
         if !socket.is_absolute() {
             return Err(ConfigError::SocketNotAbsolute(socket));
         }
+        let mut watch = Vec::new();
+        for p in &sensor.watch {
+            let p = ConfiguredPath::new(p).map_err(ConfigError::Watch)?;
+            if !watch.contains(&p) {
+                watch.push(p);
+            }
+        }
         Ok(Config {
-            watch: WatchSet::new(&sensor.watch).map_err(ConfigError::Watch)?,
+            watch,
             broker_user: sensor.broker_user.unwrap_or_else(|| DEFAULT_BROKER_USER.to_owned()),
             socket,
         })
@@ -117,7 +124,7 @@ mod tests {
     #[test]
     fn a_minimal_sensor_table_takes_the_defaults() {
         let c = Config::parse("[sensor]\nwatch = [\"/etc\"]\n").unwrap();
-        assert!(c.watch.covers(Path::new("/etc/passwd")));
+        assert_eq!(c.watch, [ConfiguredPath::new(Path::new("/etc")).unwrap()]);
         assert_eq!(c.broker_user, "vigilant-canine");
         assert_eq!(c.socket, Path::new("/run/vigilant-canine/sensor.sock"));
     }

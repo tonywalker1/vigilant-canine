@@ -3,8 +3,10 @@
 //!
 //! The thread asks the store thread for the oldest alerts the hub has not stored, sends them one at a time, and has
 //! each marked only once the hub answers `Stored` for it. A link that fails mid-alert therefore sends that alert
-//! again on the next connection, and the hub, which keeps alerts unique per host and id, stores it once. With nothing
-//! to send it says `Heartbeat` every few minutes, which is what keeps the hub from reporting the host as silent.
+//! again on the next connection, and the hub, which knows alerts by their `uid`, stores it once. With nothing to send
+//! it says `Heartbeat` every few minutes, which is what keeps the hub from reporting the host as silent. A heartbeat
+//! says too whether this host is being watched, since the broker goes on whether or not its sensor does; a change in
+//! that is said at once.
 //!
 //! A broker not yet enrolled looks for the file once a minute, so enrolling needs no restart.
 
@@ -25,11 +27,12 @@ use vc_link::frame::{FrameError, Framed};
 use vc_link::pki::Key;
 use vc_link::policy;
 use vc_log::log;
-use vc_proto::hub::{ForwardedAlert, HostMessage, HubMessage, MAX_MESSAGE, PROTOCOL_VERSION};
+use vc_proto::Health;
+use vc_proto::hub::{self, ForwardedAlert, HostMessage, HubMessage, MAX_MESSAGE};
 use vc_proto::message::{decode_bounded, encode_bounded};
 use vc_proto::path::RawPath;
 
-use crate::service::{Input, Query};
+use crate::service::{Input, Query, Reply};
 use crate::store::StoredAlert;
 
 /// The file in the broker's state directory that holds what enrolment gave.
@@ -358,20 +361,32 @@ fn session(
         stream.set_write_timeout(Some(REPLY_TIMEOUT))?;
         let conn = ClientConnection::new(tls, policy::hub_name()).map_err(|e| Ended::Failed(e.to_string()))?;
         let mut link = Framed::new(StreamOwned::new(conn, stream), MAX_MESSAGE);
-        link.send(&HostMessage::Hello {
-            version: PROTOCOL_VERSION,
-        })?;
+        link.send(&hub::hello())?;
         match link.expect::<HubMessage>()? {
-            HubMessage::Hello { version } if version == PROTOCOL_VERSION => {}
+            HubMessage::Hello { version } if (hub::OLDEST_VERSION..=hub::PROTOCOL_VERSION).contains(&version) => {}
+            HubMessage::Incompatible { oldest, newest } => {
+                return Err(Ended::Failed(format!(
+                    "it speaks versions {oldest} to {newest} and this host {} to {}; the older of the two needs an \
+                     upgrade, and alerts wait here until then",
+                    hub::OLDEST_VERSION,
+                    hub::PROTOCOL_VERSION
+                )));
+            }
             other => return Err(Ended::Failed(format!("answered hello with {other:?}"))),
         }
         *reached = true;
         log!(Info, "reporting to the hub at {}", enrolment.hub);
+        let mut told = None;
         loop {
             forward_all(&mut link, input)?;
+            let health = settled(input)?;
+            if health.is_some() && health != told {
+                link.send(&HostMessage::Heartbeat { health })?;
+                told = health;
+            }
             match wake.recv_timeout(timing.heartbeat) {
                 Ok(()) => {}
-                Err(RecvTimeoutError::Timeout) => link.send(&HostMessage::Heartbeat)?,
+                Err(RecvTimeoutError::Timeout) => link.send(&HostMessage::Heartbeat { health })?,
                 Err(RecvTimeoutError::Disconnected) => return Err(Ended::Stopping),
             }
         }
@@ -382,17 +397,24 @@ fn session(
     }
 }
 
+/// Puts a query to the store thread and waits for the answer.
+fn ask<T>(input: &Sender<Input>, query: impl FnOnce(Reply<T>) -> Query) -> Result<T, Ended> {
+    let (reply, answer) = mpsc::channel();
+    input.send(Input::Query(query(reply))).map_err(|_| Ended::Stopping)?;
+    answer
+        .recv()
+        .map_err(|_| Ended::Stopping)?
+        .map_err(|_| Ended::Failed("the store could not answer".into()))
+}
+
+fn settled(input: &Sender<Input>) -> Result<Option<Health>, Ended> {
+    ask(input, |reply| Query::Settled { reply })
+}
+
 /// Sends every alert the hub has not stored, oldest first, and has each marked as the hub stores it.
 fn forward_all<S: io::Read + io::Write>(link: &mut Framed<S>, input: &Sender<Input>) -> Result<(), Ended> {
     loop {
-        let (reply, answer) = mpsc::channel();
-        input
-            .send(Input::Query(Query::Unforwarded { limit: BATCH, reply }))
-            .map_err(|_| Ended::Stopping)?;
-        let batch = answer
-            .recv()
-            .map_err(|_| Ended::Stopping)?
-            .map_err(|_| Ended::Failed("the store could not list unforwarded alerts".into()))?;
+        let batch = ask(input, |reply| Query::Unforwarded { limit: BATCH, reply })?;
         if batch.is_empty() {
             return Ok(());
         }
@@ -411,10 +433,11 @@ fn forward_all<S: io::Read + io::Write>(link: &mut Framed<S>, input: &Sender<Inp
 fn forwarded(stored: StoredAlert) -> ForwardedAlert {
     let alert = stored.alert;
     ForwardedAlert {
+        uid: stored.uid,
         id: stored.id,
         severity: alert.severity,
-        category: alert.category,
-        source: alert.source,
+        category: alert.category.into(),
+        source: alert.source.into(),
         // Every stored path came from a RawPath; one that no longer is one is sent without it, the summary intact.
         path: alert.path.and_then(|p| RawPath::new(p).ok()),
         summary: alert.summary,

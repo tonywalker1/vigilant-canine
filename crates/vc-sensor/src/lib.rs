@@ -6,6 +6,7 @@
 
 pub mod broker_link;
 pub mod config;
+pub mod cover;
 pub mod dirs;
 pub mod fanotify;
 pub mod filter;

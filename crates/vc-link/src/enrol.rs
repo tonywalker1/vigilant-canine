@@ -36,6 +36,7 @@ use crate::code::Code;
 use crate::frame::{FrameError, Framed};
 use crate::pki::{Key, PublicKey};
 use crate::policy;
+use crate::timed::Timed;
 
 /// Bumped whenever a message below changes shape.
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -48,6 +49,10 @@ pub const CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 /// How long either side waits for the other's next message.
 const STEP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a connection to an enrolling hub has to offer its PAKE message. They are taken one at a time, so this is
+/// how long a stranger's holds up the host that has the code.
+const START_WITHIN: Duration = Duration::from_secs(5);
 
 const MAX_MESSAGE: usize = 16 * 1024;
 const EXPORTER_LABEL: &[u8] = b"EXPORTER-vigilant-canine-enrol";
@@ -333,7 +338,10 @@ pub fn serve(
             }
         };
         match receive_start(&mut link) {
-            Ok((version, theirs)) => return hub_after_start(&mut link, code, version, &theirs, issue),
+            Ok((version, theirs)) => {
+                link.get_mut().sock.extend_to(Instant::now() + STEP_TIMEOUT);
+                return hub_after_start(&mut link, code, version, &theirs, issue);
+            }
             Err(e) => rejected(&e),
         }
     }
@@ -342,10 +350,9 @@ pub fn serve(
 fn server_session(
     stream: TcpStream,
     tls: Arc<ServerConfig>,
-) -> Result<StreamOwned<ServerConnection, TcpStream>, EnrolError> {
+) -> Result<StreamOwned<ServerConnection, Timed>, EnrolError> {
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(STEP_TIMEOUT))?;
-    stream.set_write_timeout(Some(STEP_TIMEOUT))?;
+    let stream = Timed::until(stream, Instant::now() + START_WITHIN);
     Ok(StreamOwned::new(ServerConnection::new(tls)?, stream))
 }
 

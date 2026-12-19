@@ -20,10 +20,10 @@ pub struct Alert {
 }
 
 impl Alert {
-    /// The alert for a message from the sensor; `None` for one that is not an observation (`Hello`).
+    /// The alert for a message from the sensor; `None` for one that is not an observation (`Hello`, `Coverage`).
     pub fn from_sensor(msg: &SensorMessage) -> Option<Self> {
         let (path, summary) = match msg {
-            SensorMessage::Hello { .. } => return None,
+            SensorMessage::Hello { .. } | SensorMessage::Coverage(_) => return None,
             SensorMessage::Overflow => (
                 None,
                 "The kernel dropped file events; every watched file needs checking".to_owned(),

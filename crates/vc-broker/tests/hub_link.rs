@@ -9,16 +9,19 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
 use vc_broker::hub_link::{self, Timing};
-use vc_broker::service::{self, Input};
+use vc_broker::service::{self, Event, Input};
 use vc_broker::store::Store;
 use vc_hub::enrol::{self as hub_enrol, Show};
-use vc_hub::silence::Allowances;
+use vc_hub::silence::{Allowances, Moment};
 use vc_hub::store::{Kind, Store as HubStore};
 use vc_hub::{ca_file, server, service as hub_service};
 use vc_link::code::Code;
 use vc_link::enrol::EnrolError;
 use vc_link::policy;
-use vc_proto::{EntryChange, EventPath, FileChange, Object, RawPath, SensorMessage};
+use vc_proto::{Coverage, EntryChange, EventPath, FileChange, Health, Object, RawPath, SensorMessage};
+
+/// How long a change in what is watched lasts before it is reported, here.
+const SETTLE: Duration = Duration::from_millis(300);
 
 const FAST: Timing = Timing {
     heartbeat: Duration::from_millis(200),
@@ -81,7 +84,11 @@ impl Hub {
         let (db, clock) = (self.database(), self.offset.clone());
         std::thread::spawn(move || {
             let store = HubStore::open(&db).unwrap();
-            let now = move || hub_enrol::now() + clock.load(Ordering::SeqCst);
+            let started = Instant::now();
+            let now = move || Moment {
+                wall: hub_enrol::now() + clock.load(Ordering::SeqCst),
+                running: started.elapsed(),
+            };
             hub_service::serve(&store, inputs, &Allowances::default(), now).unwrap();
         });
         std::thread::spawn(move || server::serve(listener, tls, input));
@@ -121,15 +128,28 @@ impl Hub {
     }
 }
 
-/// The broker's store thread and hub link, as `main` runs them. Returns the store thread's channel.
+/// A broker whose sensor watches everything it should.
 fn broker(hub: &Hub) -> Sender<Input> {
+    let input = broker_without_sensor(hub);
+    input.send(covered()).unwrap();
+    input
+}
+
+fn covered() -> Input {
+    Input::Sensor(SensorMessage::Coverage(Coverage::new(1, vec![])))
+}
+
+/// The broker's store thread and hub link, as `main` runs them. Returns the store thread's channel.
+fn broker_without_sensor(hub: &Hub) -> Sender<Input> {
     let db = hub.broker_dir().join("broker.sqlite");
     let (input, inputs) = mpsc::channel();
     let (wake, woken) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let store = Store::open(&db).unwrap();
-        service::serve(&store, inputs, |_, _| {
-            let _ = wake.try_send(());
+        service::serve(&store, inputs, SETTLE, |event| {
+            if event != Event::WatchChanged {
+                let _ = wake.try_send(());
+            }
         })
         .unwrap();
     });
@@ -221,6 +241,54 @@ fn a_heartbeat_keeps_a_quiet_host_from_being_reported_silent() {
     eventually("a heartbeat with nothing to send", || {
         hosts()[0].last_seen >= Some(later)
     });
+}
+
+#[test]
+fn a_host_whose_sensor_stops_is_not_taken_for_a_healthy_one() {
+    let hub = Hub::new("sensor-stops");
+    hub.serve();
+    hub.enrol("pi").unwrap();
+    let health = || HubStore::open(&hub.database()).unwrap().hosts().unwrap()[0].health;
+    let input = broker(&hub);
+    eventually("a watched host", || health() == Some(Health::Watching));
+    assert!(hub.summaries().is_empty());
+
+    // The sensor alone stops: the broker goes on, heartbeats and all.
+    input.send(Input::SensorLost).unwrap();
+    eventually("a host not watched", || health() == Some(Health::NotWatching));
+    eventually("and an alert that says so", || {
+        hub.summaries().iter().any(|s| s.contains("the sensor is not running"))
+    });
+
+    input.send(covered()).unwrap();
+    eventually("a watched host again", || health() == Some(Health::Watching));
+}
+
+#[test]
+fn a_host_that_never_had_a_sensor_says_so() {
+    let hub = Hub::new("no-sensor");
+    hub.serve();
+    hub.enrol("pi").unwrap();
+    let _input = broker_without_sensor(&hub);
+    let health = || HubStore::open(&hub.database()).unwrap().hosts().unwrap()[0].health;
+    eventually("a host not watched", || health() == Some(Health::NotWatching));
+}
+
+#[test]
+fn alerts_after_the_brokers_database_is_lost_reach_the_hub() {
+    let hub = Hub::new("database-lost");
+    hub.serve();
+    hub.enrol("laptop").unwrap();
+    // Two brokers one after the other, the second with a fresh database and so numbering its alerts from 1 again.
+    for (n, path) in ["/etc/old", "/etc/cron.d/evil"].into_iter().enumerate() {
+        for f in ["broker.sqlite", "broker.sqlite-wal", "broker.sqlite-shm"] {
+            let _ = std::fs::remove_file(hub.broker_dir().join(f));
+        }
+        let input = broker(&hub);
+        written(&input, path);
+        eventually(path, || hub.summaries().len() == n + 1);
+    }
+    assert!(hub.summaries()[1].contains("/etc/cron.d/evil"));
 }
 
 #[test]
