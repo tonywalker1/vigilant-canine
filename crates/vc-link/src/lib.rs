@@ -7,6 +7,7 @@ pub mod enrol;
 pub mod frame;
 pub mod pki;
 pub mod policy;
+pub mod timed;
 
 /// The default port the hub takes reports on. Unassigned by IANA.
 pub const DEFAULT_REPORT_PORT: u16 = 47460;

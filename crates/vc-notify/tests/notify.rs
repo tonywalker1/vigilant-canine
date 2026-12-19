@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use futures_core::Stream;
 use vc_api::{Bus, NAME, PATH, READ};
 use vc_broker::dbus;
+use vc_broker::health::SETTLE;
 use vc_broker::service::{self, Input};
 use vc_broker::store::Store;
 use vc_notify::Options;
@@ -129,7 +130,7 @@ impl Harness {
         let conn = connected.recv().unwrap().unwrap();
         std::thread::spawn(move || {
             let store = Store::in_memory().unwrap();
-            service::serve(&store, inputs, |id, severity| dbus::raise(&conn, id, severity).unwrap()).unwrap();
+            service::serve(&store, inputs, SETTLE, |event| dbus::announce(&conn, event).unwrap()).unwrap();
         });
         self.broker = Some(input);
     }

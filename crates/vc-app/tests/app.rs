@@ -18,9 +18,10 @@ use vc_api::{ACKNOWLEDGE, Bus, READ};
 use vc_app::model;
 use vc_app::window::Window;
 use vc_broker::dbus;
+use vc_broker::health::SETTLE;
 use vc_broker::service::{self, Input};
 use vc_broker::store::Store;
-use vc_proto::{EntryChange, EventPath, FileChange, Object, RawPath, SensorMessage};
+use vc_proto::{Coverage, EntryChange, EventPath, FileChange, Gap, Object, RawPath, SensorMessage};
 use vc_testbus::{ALLOW_USER_INTERACTION, Polkit, PrivateBus};
 
 const CHILD: &str = "VC_APP_TEST_CHILD";
@@ -40,6 +41,7 @@ const CASES: &[(&str, Case)] = cases![
     every_icon_is_in_the_theme,
     the_broker_starting_is_noticed,
     an_alert_is_shown_opened_and_acknowledged,
+    a_computer_not_watched_is_never_said_to_be_well,
     a_locked_window_prompts_only_on_unlock,
     a_refused_acknowledgement_is_told,
     text_from_the_broker_is_never_markup,
@@ -47,6 +49,11 @@ const CASES: &[(&str, Case)] = cases![
 ];
 
 fn main() {
+    // `scripts/vm-test.sh` asks every test binary for its root-only tests alone, as the usual harness understands it.
+    if std::env::args().any(|a| a == "--ignored") {
+        eprintln!("test result: ok. 0 passed; no case here needs root");
+        return;
+    }
     if std::env::var_os(CHILD).is_some() {
         return cases();
     }
@@ -204,9 +211,26 @@ impl World {
         let conn = connected.recv().unwrap().unwrap();
         std::thread::spawn(move || {
             let store = Store::in_memory().unwrap();
-            service::serve(&store, inputs, |id, severity| dbus::raise(&conn, id, severity).unwrap()).unwrap();
+            service::serve(&store, inputs, SETTLE, |event| dbus::announce(&conn, event).unwrap()).unwrap();
         });
         self.broker = Some(input);
+        self.cover(&[]);
+    }
+
+    /// What a sensor watching three places, but for `gaps`, says of itself.
+    fn cover(&self, gaps: &[(&str, &str)]) {
+        let gaps = gaps
+            .iter()
+            .map(|(path, reason)| Gap {
+                path: RawPath::new(path.as_bytes().to_vec()).unwrap(),
+                reason: (*reason).to_owned(),
+            })
+            .collect();
+        self.tell(Input::Sensor(SensorMessage::Coverage(Coverage::new(3, gaps))));
+    }
+
+    fn tell(&self, input: Input) {
+        self.broker.as_ref().unwrap().send(input).unwrap();
     }
 
     fn change(&self, path: &[u8]) {
@@ -215,7 +239,7 @@ impl World {
             object: Object::File,
             path: EventPath::Resolved(RawPath::new(path.to_vec()).unwrap()),
         });
-        self.broker.as_ref().unwrap().send(Input::Sensor(msg)).unwrap();
+        self.tell(Input::Sensor(msg));
     }
 
     /// Stops the system bus under the window.
@@ -367,10 +391,18 @@ fn every_icon_is_in_the_theme(_: &adw::Application) {
         acknowledged: false,
         created_at: String::new(),
     };
-    let mut icons = vec![model::headline(&[]).icon, "go-next-symbolic"];
-    for s in ["info", "warning", "critical", "unknown"] {
-        icons.push(model::level(s).icon);
-        icons.push(model::headline(&[alert(s)]).icon);
+    let mut icons = vec!["go-next-symbolic"];
+    for state in ["watching", "partly", "not_watching"] {
+        let health = vc_api::WireHealth {
+            state: state.into(),
+            unwatched: 0,
+            gaps: Vec::new(),
+        };
+        icons.push(model::headline(&[], &health).icon);
+        for s in ["info", "warning", "critical", "unknown"] {
+            icons.push(model::level(s).icon);
+            icons.push(model::headline(&[alert(s)], &health).icon);
+        }
     }
     // The status pages' icons, set in ui/window.blp.
     icons.extend([
@@ -419,6 +451,34 @@ fn an_alert_is_shown_opened_and_acknowledged(app: &adw::Application) {
     w.wait_for("No alerts need attention");
     assert!(w.shows("Earlier") && !w.shows("Needs Attention"));
     assert!(w.shows_containing("/etc/passwd"));
+}
+
+fn a_computer_not_watched_is_never_said_to_be_well(app: &adw::Application) {
+    let w = World::new(app, "not-watched", &[READ], &[], true);
+    w.wait_for("No alerts need attention");
+    assert!(!w.shows("Not Watched"));
+
+    // The sensor stops; the broker, and with it the app's every other sign of life, goes on.
+    w.tell(Input::SensorLost);
+    w.wait_for("Files are not being watched");
+    assert!(!w.shows_containing("No alerts need attention"));
+    assert!(w.shows("Not Watched") && w.shows("Every place"));
+    w.shot("not-watched");
+
+    w.cover(&[(
+        "/home/<b>u</b>",
+        "it is in a btrfs subvolume, which cannot be watched yet",
+    )]);
+    w.wait_for("Some places are not being watched");
+    assert!(w.shows("/home/<b>u</b>"), "named, and not as markup");
+    w.shot("partly");
+    w.change(b"/etc/passwd");
+    w.wait_for("1 alert needs attention");
+    assert!(w.shows_containing("Some places are not being watched"));
+
+    w.cover(&[]);
+    until("everything is watched", || !w.shows("Not Watched"));
+    assert!(!w.shows_containing("not being watched"));
 }
 
 fn a_locked_window_prompts_only_on_unlock(app: &adw::Application) {

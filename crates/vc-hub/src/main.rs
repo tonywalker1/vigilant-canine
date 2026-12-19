@@ -13,7 +13,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vc_hub::config::{self, Config};
 use vc_hub::enrol::{self, Show};
@@ -23,6 +23,7 @@ use vc_link::code::Code;
 use vc_link::enrol::{CODE_LIFETIME, EnrolError};
 use vc_link::policy;
 use vc_log::log;
+use vc_proto::Health;
 
 /// How often the hub looks for hosts gone quiet.
 const SILENCE_CHECK: Duration = Duration::from_secs(60);
@@ -122,7 +123,11 @@ fn serve(config: &Config, state: &Path) -> Result<()> {
             std::thread::sleep(SILENCE_CHECK);
         }
     })?;
-    service::serve(&store, inputs, &config.allowances, enrol::now)?;
+    let started = Instant::now();
+    service::serve(&store, inputs, &config.allowances, || silence::Moment {
+        wall: enrol::now(),
+        running: started.elapsed(),
+    })?;
     Err("every input has stopped".into())
 }
 
@@ -176,7 +181,16 @@ fn hosts(config: &Config, state: &Path) -> Result<()> {
             None => "never".into(),
         };
         let quiet = if h.silent { "  (silent)" } else { "" };
-        println!("{:<24} {:<8} last heard from {seen}{quiet}", h.name, h.kind.as_str());
+        let watched = match h.health {
+            Some(Health::Watching) | None => "",
+            Some(Health::Partly) => "  (some files not watched)",
+            Some(Health::NotWatching) => "  (NOT WATCHED)",
+        };
+        println!(
+            "{:<24} {:<8} last heard from {seen}{quiet}{watched}",
+            h.name,
+            h.kind.as_str()
+        );
     }
     Ok(())
 }

@@ -32,12 +32,7 @@ fn run(config_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> 
     let config = Config::load(config_path)?;
     let broker = config::uid_of(&config.broker_user).map_err(|e| format!("broker user {}: {e}", config.broker_user))?;
     let mut sensor = Sensor::start(&config, broker)?;
-    log!(
-        Info,
-        "watching {} paths; listening at {}",
-        config.watch.iter().count(),
-        config.socket.display()
-    );
+    log!(Info, "listening at {}", config.socket.display());
     sensor.run()?;
     Ok(())
 }

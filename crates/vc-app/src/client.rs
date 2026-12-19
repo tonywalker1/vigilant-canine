@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use futures_core::Stream;
-use vc_api::{BrokerProxy, Bus, LIST_LIMIT, WireAlert, access_denied};
+use vc_api::{BrokerProxy, Bus, LIST_LIMIT, WireAlert, WireHealth, access_denied};
 use zbus::Connection;
 use zbus::proxy::MethodFlags;
 
@@ -83,20 +83,33 @@ impl Client {
         Ok(Client { broker })
     }
 
-    /// Cues to read the alerts again: a new alert, or the broker starting or stopping. Like the notifier, this hears
+    /// Cues to read again: a new alert, a change in what is watched, or the broker starting or stopping. Like the notifier, this hears
     /// `AlertRaised` only from the current owner of the broker's name; and since the signal is only a cue to ask, a
     /// forged one costs a needless read and shows nothing.
     pub async fn cues(&self) -> Result<Cues, Failure> {
         let raised = self.broker.receive_alert_raised().await?;
+        let health = self.broker.receive_health_changed().await?;
         let owner = self.broker.inner().receive_owner_changed().await?;
         Ok(Box::pin(Either {
             a: Box::pin(raised),
-            b: Box::pin(owner),
+            b: Box::pin(Either {
+                a: Box::pin(health),
+                b: Box::pin(owner),
+            }),
         }))
     }
 
-    /// This computer's alerts, newest first. With `interactive`, polkit may show a password dialog.
-    pub async fn list(&self, interactive: bool) -> Result<Vec<WireAlert>, Failure> {
+    /// This computer's alerts, and whether it is being watched: without the second, no alerts says nothing. With
+    /// `interactive`, polkit may show a password dialog.
+    pub async fn read(&self, interactive: bool) -> Result<(Vec<WireAlert>, WireHealth), Failure> {
+        let alerts = self.list(interactive).await?;
+        // The same polkit action, so what the dialog granted covers this too.
+        let health = self.broker.get_health().await?;
+        Ok((alerts, health))
+    }
+
+    /// The unacknowledged alerts first, each kind newest first.
+    async fn list(&self, interactive: bool) -> Result<Vec<WireAlert>, Failure> {
         if !interactive {
             return Ok(self.broker.list_alerts(LIST_LIMIT).await?);
         }

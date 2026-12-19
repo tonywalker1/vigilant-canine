@@ -2,6 +2,9 @@
 //! connects; the sensor listens. A connection is used only if the process holding the socket is the sensor's user
 //! (root), so a socket left by something else at that path is never believed. The sensor restarting, or not having
 //! started yet, is normal: the link reconnects with a backoff and says so once, not on every attempt.
+//!
+//! The service is told when the connection ends. A sensor that has hung keeps its connection open, so one that has
+//! not said its coverage for three of the pulses it promises (`vc_proto::PULSE`) is given up as lost.
 
 use std::fmt;
 use std::io;
@@ -10,7 +13,7 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use vc_log::log;
-use vc_proto::{BrokerCommand, Channel, ChannelError, PROTOCOL_VERSION, Peer, SensorMessage};
+use vc_proto::{BrokerCommand, Channel, ChannelError, PROTOCOL_VERSION, PULSE, Peer, SensorMessage};
 
 use crate::service::Input;
 
@@ -20,6 +23,8 @@ pub struct SensorUid(pub u32);
 
 /// How long the sensor has to answer `Hello`.
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(5);
+/// How long a connected sensor may say nothing at all.
+pub const PATIENCE: Duration = PULSE.saturating_mul(3);
 const FIRST_RETRY: Duration = Duration::from_millis(500);
 const LAST_RETRY: Duration = Duration::from_secs(30);
 
@@ -32,6 +37,8 @@ pub enum LinkError {
     Version(u16),
     NotHello(Box<SensorMessage>),
     HelloTwice,
+    /// Connected, and saying nothing, not even its coverage.
+    Hung,
     Channel(ChannelError),
 }
 
@@ -46,6 +53,7 @@ impl fmt::Display for LinkError {
             LinkError::TimedOut => write!(f, "the sensor did not answer Hello"),
             LinkError::Version(v) => write!(f, "the sensor speaks protocol {v}, this broker {PROTOCOL_VERSION}"),
             LinkError::NotHello(m) => write!(f, "the sensor's first message was {m:?}, not Hello"),
+            LinkError::Hung => write!(f, "the sensor has stopped saying anything"),
             LinkError::HelloTwice => write!(f, "the sensor said Hello again"),
             LinkError::Channel(e) => write!(f, "{e}"),
         }
@@ -83,12 +91,16 @@ pub fn connect(socket: &Path, sensor: SensorUid) -> Result<Channel, LinkError> {
 
 /// Passes on what the sensor sends until the connection ends, and says why it ended; `None` if the receiver of
 /// `out` has gone, which means the broker is shutting down.
-fn relay(channel: &Channel, out: &Sender<Input>) -> Option<LinkError> {
+fn relay(channel: &Channel, patience: Duration, out: &Sender<Input>) -> Option<LinkError> {
+    if let Err(e) = channel.set_recv_timeout(Some(patience)) {
+        return Some(LinkError::Connect(e));
+    }
     loop {
         let msg = match channel.recv::<SensorMessage>() {
             Ok(Some(SensorMessage::Hello { .. })) => return Some(LinkError::HelloTwice),
             Ok(Some(msg)) => msg,
             Ok(None) => return Some(LinkError::Closed),
+            Err(ChannelError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => return Some(LinkError::Hung),
             Err(e) => return Some(LinkError::Channel(e)),
         };
         out.send(Input::Sensor(msg)).ok()?;
@@ -96,7 +108,8 @@ fn relay(channel: &Channel, out: &Sender<Input>) -> Option<LinkError> {
 }
 
 /// Keeps a connection to the sensor for as long as `out` has a receiver, reconnecting whenever it is lost.
-pub fn run(socket: &Path, sensor: SensorUid, out: &Sender<Input>) {
+/// `patience` is how long a connected sensor may say nothing ([`PATIENCE`]).
+pub fn run(socket: &Path, sensor: SensorUid, patience: Duration, out: &Sender<Input>) {
     let mut retry = FIRST_RETRY;
     let mut reported = false;
     loop {
@@ -108,9 +121,12 @@ pub fn run(socket: &Path, sensor: SensorUid, out: &Sender<Input>) {
                 log!(Notice, "verification on connect is not implemented yet");
                 retry = FIRST_RETRY;
                 reported = false;
-                match relay(&channel, out) {
-                    Some(why) => log!(Warning, "lost the sensor: {why}"),
-                    None => return,
+                let Some(why) = relay(&channel, patience, out) else {
+                    return;
+                };
+                log!(Warning, "lost the sensor: {why}");
+                if out.send(Input::SensorLost).is_err() {
+                    return;
                 }
             }
             Err(e) => {
@@ -216,7 +232,7 @@ mod tests {
         let path = socket("reconnect");
         let (tx, rx) = mpsc::channel();
         let link_path = path.clone();
-        thread::spawn(move || run(&link_path, me(), &tx));
+        thread::spawn(move || run(&link_path, me(), PATIENCE, &tx));
         thread::sleep(Duration::from_millis(200)); // the link is retrying: nothing listens yet
 
         let listener = Listener::bind(&path, 0o600).unwrap();
@@ -224,9 +240,29 @@ mod tests {
         assert_eq!(next(&rx), change("/etc/one"));
         drop(first);
         drop(listener); // the sensor stops ...
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Input::SensorLost
+        ));
 
         let listener = Listener::bind(&path, 0o600).unwrap(); // ... and starts again
         let _second = serve(&listener, PROTOCOL_VERSION, &[change("/etc/two")]);
         assert_eq!(next(&rx), change("/etc/two"));
+    }
+
+    #[test]
+    fn a_sensor_that_hangs_is_given_up_as_lost() {
+        let path = socket("hung");
+        let listener = Listener::bind(&path, 0o600).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let link_path = path.clone();
+        thread::spawn(move || run(&link_path, me(), Duration::from_millis(200), &tx));
+        let _open = serve(&listener, PROTOCOL_VERSION, &[change("/etc/one")]);
+        assert_eq!(next(&rx), change("/etc/one"));
+        // The connection stays open, and nothing more is said on it.
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Input::SensorLost
+        ));
     }
 }

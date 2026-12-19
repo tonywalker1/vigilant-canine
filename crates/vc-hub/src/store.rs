@@ -2,15 +2,15 @@
 //! `PRAGMA user_version` like the broker's. The daemon's store thread is its main user; the `enrol`, `hosts` and
 //! `remove` commands open it from their own processes, which `vc_sqlite` makes safe.
 //!
-//! Every host's alerts are kept with the host's own id beside the hub's, unique per host, so an alert forwarded twice is
-//! stored once. The hub's own alerts (a host gone quiet, and back) have no host id and a category and source no host
-//! can send: the shared enums in `vc_proto` do not contain them, so no forwarded message can name them.
+//! Every host's alerts are kept under the `uid` the host gave each, so an alert forwarded twice is stored once, and one
+//! that only shares another's number on the host is stored beside it. The hub's own alerts (a host gone quiet, and
+//! back) have no `uid` and a category and source of their own, which the hub takes from no host.
 
 use std::path::Path;
 
 use rusqlite::{Connection, params};
-use vc_proto::Severity;
 use vc_proto::hub::ForwardedAlert;
+use vc_proto::{Health, Severity};
 
 /// The hub's own category and source, for alerts it raises itself.
 pub const SILENCE: &str = "silence";
@@ -46,6 +46,28 @@ const MIGRATIONS: &[&str] = &[
         UNIQUE (host_id, host_alert_id)
     );
     CREATE INDEX idx_alerts_host ON alerts(host_id);",
+    // 2: alerts are known by `uid`, not by the host's own id, which begins again when a host loses its database: the
+    // hub took the new alerts for the old ones and dropped them. Category and source may be any label, so that a
+    // host newer than the hub can forward kinds of alert the hub has not heard of. And what each host says of its
+    // own health. An alert from before keeps no `uid`; its host has long been told that it is stored.
+    "CREATE TABLE alerts_2 (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        host_id     INTEGER NOT NULL REFERENCES hosts(id),
+        uid         BLOB CHECK (length(uid) = 16),
+        severity    TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+        category    TEXT NOT NULL CHECK (length(category) BETWEEN 1 AND 32),
+        source      TEXT NOT NULL CHECK (length(source) BETWEEN 1 AND 32),
+        path        BLOB,
+        summary     TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        UNIQUE (host_id, uid)
+    );
+    INSERT INTO alerts_2 (id, host_id, severity, category, source, path, summary, created_at, received_at)
+        SELECT id, host_id, severity, category, source, path, summary, created_at, received_at FROM alerts;
+    DROP TABLE alerts;
+    ALTER TABLE alerts_2 RENAME TO alerts;
+    ALTER TABLE hosts ADD COLUMN health TEXT CHECK (health IN ('watching', 'partly', 'not_watching'));",
 ];
 
 macro_rules! kinds {
@@ -86,6 +108,8 @@ pub struct Host {
     pub enrolled_at: i64,
     pub last_seen: Option<i64>,
     pub silent: bool,
+    /// Whether it is being watched, as it last said; `None` if it has not said.
+    pub health: Option<Health>,
 }
 
 /// What became of a forwarded alert.
@@ -96,6 +120,8 @@ pub enum Recorded {
     Duplicate,
     /// The host was removed while connected; nothing it sends is kept.
     HostRemoved,
+    /// It names a category or source that is the hub's own. No broker of ours sends one.
+    Forged,
 }
 
 #[derive(Debug)]
@@ -220,6 +246,26 @@ impl Store {
         Ok(before)
     }
 
+    /// Notes what host `id` says of its health.
+    pub fn set_health(&self, id: i64, health: Health) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE hosts SET health = ?2 WHERE id = ?1 AND removed_at IS NULL",
+            params![id, health.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Brings times later than `now` back to it. They were written under a clock since set back, and until the clock
+    /// caught up with them again their hosts could not be missed.
+    pub fn forget_the_future(&self, now: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE hosts SET last_seen = min(last_seen, ?1), enrolled_at = min(enrolled_at, ?1)
+             WHERE last_seen > ?1 OR enrolled_at > ?1",
+            params![now],
+        )?;
+        Ok(())
+    }
+
     pub fn mark_silent(&self, id: i64) -> Result<(), StoreError> {
         self.conn
             .execute("UPDATE hosts SET silent = 1 WHERE id = ?1", params![id])?;
@@ -228,17 +274,20 @@ impl Store {
 
     /// Stores an alert that host `host` forwarded, once.
     pub fn record_forwarded(&self, host: i64, alert: &ForwardedAlert) -> Result<Recorded, StoreError> {
+        if alert.category.as_str() == SILENCE || alert.source.as_str() == HUB {
+            return Ok(Recorded::Forged);
+        }
         let path = alert
             .path
             .as_ref()
             .map(|p| p.as_path().as_os_str().as_encoded_bytes().to_vec());
         let inserted = self.conn.execute(
-            "INSERT INTO alerts (host_id, host_alert_id, severity, category, source, path, summary, created_at)
+            "INSERT INTO alerts (host_id, uid, severity, category, source, path, summary, created_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM hosts WHERE id = ?1 AND removed_at IS NULL
-             ON CONFLICT (host_id, host_alert_id) DO NOTHING",
+             ON CONFLICT (host_id, uid) DO NOTHING",
             params![
                 host,
-                alert.id,
+                &alert.uid[..],
                 alert.severity.as_str(),
                 alert.category.as_str(),
                 alert.source.as_str(),
@@ -284,7 +333,7 @@ impl Store {
 
     fn select_hosts(&self, rest: &'static str, args: impl rusqlite::Params) -> Result<Vec<Host>, StoreError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, name, kind, enrolled_at, last_seen, silent FROM hosts {rest}"
+            "SELECT id, name, kind, enrolled_at, last_seen, silent, health FROM hosts {rest}"
         ))?;
         let rows = stmt.query_map(args, |r| {
             Ok((
@@ -294,11 +343,12 @@ impl Store {
                 r.get::<_, i64>(3)?,
                 r.get::<_, Option<i64>>(4)?,
                 r.get::<_, bool>(5)?,
+                r.get::<_, Option<String>>(6)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, name, kind, enrolled_at, last_seen, silent) = row?;
+            let (id, name, kind, enrolled_at, last_seen, silent, health) = row?;
             out.push(Host {
                 id,
                 name,
@@ -306,6 +356,9 @@ impl Store {
                 enrolled_at,
                 last_seen,
                 silent,
+                health: health
+                    .map(|h| Health::parse(&h).ok_or(StoreError::Corrupt { id, column: "health" }))
+                    .transpose()?,
             });
         }
         Ok(out)
@@ -325,15 +378,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vc_proto::hub::Label;
     use vc_proto::path::RawPath;
     use vc_proto::{Category, Source};
 
-    fn forwarded(id: i64, path: &[u8]) -> ForwardedAlert {
+    /// A host's alert, known by `uid`; its id on the host is always the same.
+    fn forwarded(uid: u8, path: &[u8]) -> ForwardedAlert {
         ForwardedAlert {
-            id,
+            uid: [uid; 16],
+            id: 1,
             severity: Severity::Warning,
-            category: Category::FileIntegrity,
-            source: Source::Fanotify,
+            category: Category::FileIntegrity.into(),
+            source: Source::Fanotify.into(),
             path: Some(RawPath::new(path.to_vec()).unwrap()),
             summary: format!("Wrote {path:?}"),
             created_at: "2026-12-15T10:00:00.000Z".into(),
@@ -397,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn two_hosts_may_use_the_same_alert_id() {
+    fn two_hosts_may_use_the_same_uid() {
         let s = Store::in_memory().unwrap();
         let a = s.enrol("a", Kind::Desktop, &[1; 32], 100).unwrap();
         let b = s.enrol("b", Kind::Desktop, &[2; 32], 100).unwrap();
@@ -423,13 +479,102 @@ mod tests {
     }
 
     #[test]
-    fn the_hubs_own_alerts_use_names_no_host_can_send() {
+    fn an_alert_that_only_shares_anothers_number_is_stored_too() {
+        // A host that lost its database, or went back to a backup of it, numbers its alerts from where that begins.
+        let s = Store::in_memory().unwrap();
+        let host = s.enrol("laptop", Kind::Laptop, &[1; 32], 100).unwrap();
+        let (before, after) = (forwarded(1, b"/etc/old"), forwarded(2, b"/etc/cron.d/evil"));
+        assert_eq!(before.id, after.id);
+        for a in [&before, &after] {
+            assert!(matches!(s.record_forwarded(host, a).unwrap(), Recorded::New(_)));
+        }
+        assert_eq!(s.alerts().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_kind_of_alert_newer_than_the_hub_is_kept() {
+        let s = Store::in_memory().unwrap();
+        let host = s.enrol("laptop", Kind::Laptop, &[1; 32], 100).unwrap();
+        let new = ForwardedAlert {
+            category: Label::new("posture").unwrap(),
+            source: Label::new("efivars").unwrap(),
+            ..forwarded(1, b"/etc/a")
+        };
+        assert!(matches!(s.record_forwarded(host, &new).unwrap(), Recorded::New(_)));
+        assert_eq!(s.alerts().unwrap()[0].2, "posture");
+    }
+
+    #[test]
+    fn the_hubs_own_names_are_taken_from_no_host() {
         assert!(!Category::ALL.iter().any(|c| c.as_str() == SILENCE));
         assert!(!Source::ALL.iter().any(|s| s.as_str() == HUB));
         let s = Store::in_memory().unwrap();
         let id = s.enrol("pi", Kind::Server, &[1; 32], 100).unwrap();
-        s.raise(id, Severity::Warning, "pi has not reported for 3 hours")
+        let mut forged = forwarded(1, b"/etc/a");
+        forged.category = Label::new(SILENCE).unwrap();
+        assert_eq!(s.record_forwarded(id, &forged).unwrap(), Recorded::Forged);
+        let mut forged = forwarded(1, b"/etc/a");
+        forged.source = Label::new(HUB).unwrap();
+        assert_eq!(s.record_forwarded(id, &forged).unwrap(), Recorded::Forged);
+        assert!(s.alerts().unwrap().is_empty());
+
+        // And its own need no uid, however many there are.
+        for _ in 0..2 {
+            s.raise(id, Severity::Warning, "pi has not reported for 3 hours")
+                .unwrap();
+        }
+        assert_eq!(s.alerts().unwrap()[1].2, "silence");
+    }
+
+    #[test]
+    fn a_host_is_remembered_by_the_health_it_last_gave() {
+        let s = Store::in_memory().unwrap();
+        let id = s.enrol("pi", Kind::Server, &[1; 32], 100).unwrap();
+        assert_eq!(s.hosts().unwrap()[0].health, None);
+        for &h in Health::ALL {
+            s.set_health(id, h).unwrap();
+            assert_eq!(s.hosts().unwrap()[0].health, Some(h));
+        }
+    }
+
+    #[test]
+    fn times_from_the_future_are_brought_back() {
+        let s = Store::in_memory().unwrap();
+        let id = s.enrol("pi", Kind::Server, &[1; 32], 9_000).unwrap();
+        s.heard_from(id, 10_000).unwrap();
+        s.forget_the_future(500).unwrap();
+        let h = &s.hosts().unwrap()[0];
+        assert_eq!((h.enrolled_at, h.last_seen), (500, Some(500)));
+        s.forget_the_future(600).unwrap();
+        assert_eq!(s.hosts().unwrap()[0].last_seen, Some(500), "the past is left alone");
+    }
+
+    #[test]
+    fn a_store_from_version_1_keeps_its_hosts_and_alerts() {
+        let dir = std::env::temp_dir().join(format!("vc-hub-store-v1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("hub.sqlite");
+        {
+            let v1 = Connection::open(&db).unwrap();
+            v1.execute_batch(MIGRATIONS[0]).unwrap();
+            v1.pragma_update(None, "user_version", 1).unwrap();
+            v1.execute_batch(
+                "INSERT INTO hosts (name, kind, certificate, enrolled_at) VALUES ('pi', 'server', zeroblob(32), 5);
+                 INSERT INTO alerts (host_id, host_alert_id, severity, category, source, summary, created_at)
+                 VALUES (1, 1, 'warning', 'file_integrity', 'fanotify', 'one', 't'),
+                        (1, 2, 'warning', 'file_integrity', 'fanotify', 'two', 't'),
+                        (1, NULL, 'warning', 'silence', 'hub', 'quiet', 't');",
+            )
             .unwrap();
-        assert_eq!(s.alerts().unwrap()[0].2, "silence");
+        }
+        let s = Store::open(&db).unwrap();
+        let said: Vec<String> = s.alerts().unwrap().into_iter().map(|a| a.3).collect();
+        assert_eq!(said, ["one", "two", "quiet"]);
+        assert!(matches!(
+            s.record_forwarded(1, &forwarded(1, b"/etc/a")).unwrap(),
+            Recorded::New(4)
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

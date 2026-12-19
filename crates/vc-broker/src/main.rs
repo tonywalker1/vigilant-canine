@@ -13,9 +13,10 @@ use std::sync::mpsc;
 
 use vc_broker::config::{self, Config};
 use vc_broker::dbus::{self, Bus};
+use vc_broker::health;
 use vc_broker::hub_link::{self, Timing};
 use vc_broker::sensor_link::{self, SensorUid};
-use vc_broker::service;
+use vc_broker::service::{self, Event};
 use vc_broker::store::Store;
 use vc_log::log;
 
@@ -146,13 +147,15 @@ fn run(config_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let socket = config.sensor_socket.clone();
     std::thread::Builder::new()
         .name("sensor-link".into())
-        .spawn(move || sensor_link::run(&socket, SENSOR, &input))?;
+        .spawn(move || sensor_link::run(&socket, SENSOR, sensor_link::PATIENCE, &input))?;
 
-    service::serve(&store, inputs, |id, severity| {
-        if let Err(e) = dbus::raise(&bus, id, severity) {
-            log!(Warning, "AlertRaised for alert {id}: {e}");
+    service::serve(&store, inputs, health::SETTLE, |event| {
+        if let Err(e) = dbus::announce(&bus, event) {
+            log!(Warning, "announcing {event:?}: {e}");
         }
-        let _ = wake.try_send(());
+        if !matches!(event, Event::WatchChanged) {
+            let _ = wake.try_send(());
+        }
     })?;
     Err("every input has stopped".into())
 }

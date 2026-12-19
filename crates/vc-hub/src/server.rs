@@ -5,66 +5,66 @@
 //! whatever it sends on one still open is not kept. Nothing from a host is parsed before both checks pass, beyond the
 //! handshake itself, which rustls parses.
 //!
+//! Connections that have not proved themselves are limited in number and in time, apart from those of enrolled hosts
+//! (`door`), so that nothing on the LAN can keep a host from reporting.
+//!
 //! The connection carries only what `vc_proto::hub` defines. The hub answers each alert once it is committed and sends
 //! nothing that could change what a host does.
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::ErrorKind;
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use vc_link::frame::{FrameError, Framed};
 use vc_link::pki::fingerprint;
+use vc_link::timed::Timed;
 use vc_log::log;
-use vc_proto::hub::{HostMessage, HubMessage, MAX_MESSAGE, PROTOCOL_VERSION};
+use vc_proto::hub::{HostMessage, HubMessage, MAX_MESSAGE, OLDEST_VERSION, PROTOCOL_VERSION, agree};
 
+use crate::door::{Door, Pass};
 use crate::service::{Input, Peer};
 use crate::store::Recorded;
-
-/// A household has a handful of hosts; anything past this is not one of them reconnecting.
-pub const MAX_CONNECTIONS: usize = 64;
 
 /// A broker sends at least a heartbeat this often (`vc_proto::hub`), so a connection quiet for longer is dead.
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
 
-/// How long a host has to finish its handshake and say hello.
-const HELLO: Duration = Duration::from_secs(30);
+/// How long a connection has, in all, to finish its handshake and say hello.
+pub const HELLO: Duration = Duration::from_secs(10);
+
+/// The pause after a connection could not be accepted.
+const ACCEPT_AGAIN: Duration = Duration::from_millis(200);
 
 /// Accepts connections for ever, each on a thread of its own.
-pub fn serve(listener: TcpListener, tls: Arc<ServerConfig>, input: Sender<Input>) -> std::io::Result<()> {
-    let open = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        let stream = match stream {
-            Ok(s) => s,
+pub fn serve(listener: TcpListener, tls: Arc<ServerConfig>, input: Sender<Input>) -> ! {
+    let door = Door::default();
+    loop {
+        let entered = listener
+            .accept()
+            .and_then(|(s, from)| Ok((door.enter(&s, from.ip())?, s, from)));
+        let (pass, stream, from) = match entered {
+            Ok(e) => e,
+            // The other end gave up first. No reason to pause, and a pause would be one that anyone could cause.
+            Err(e) if matches!(e.kind(), ErrorKind::ConnectionAborted | ErrorKind::Interrupted) => continue,
             Err(e) => {
                 log!(Warning, "accepting a connection: {e}");
+                // Out of descriptors, say: the next attempt would fail at once too.
+                std::thread::sleep(ACCEPT_AGAIN);
                 continue;
             }
         };
-        if open.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
-            log!(Warning, "refused a connection: {MAX_CONNECTIONS} already open");
-            continue;
-        }
-        open.fetch_add(1, Ordering::Relaxed);
-        let (tls, input, open) = (tls.clone(), input.clone(), open.clone());
+        let (tls, input) = (tls.clone(), input.clone());
         let spawned = std::thread::Builder::new().name("host".into()).spawn(move || {
-            let peer = stream.peer_addr().ok();
-            if let Err(e) = connection(stream, tls, &input) {
-                log!(Info, "connection from {}: {e}", show(peer));
+            if let Err(e) = connection(stream, &pass, tls, &input) {
+                log!(Info, "connection from {from}: {e}");
             }
-            open.fetch_sub(1, Ordering::Relaxed);
         });
         if let Err(e) = spawned {
             log!(Error, "starting a connection's thread: {e}");
         }
     }
-    Ok(())
-}
-
-fn show(addr: Option<SocketAddr>) -> String {
-    addr.map_or_else(|| "an unknown address".into(), |a| a.to_string())
 }
 
 #[derive(Debug)]
@@ -103,9 +103,8 @@ fn ask<T>(
         .map_err(|_| Ended::StoreFailed)
 }
 
-fn connection(stream: TcpStream, tls: Arc<ServerConfig>, input: &Sender<Input>) -> Result<(), Ended> {
-    stream.set_read_timeout(Some(HELLO)).map_err(FrameError::Io)?;
-    stream.set_write_timeout(Some(HELLO)).map_err(FrameError::Io)?;
+fn connection(stream: TcpStream, pass: &Pass, tls: Arc<ServerConfig>, input: &Sender<Input>) -> Result<(), Ended> {
+    let stream = Timed::until(stream, Instant::now() + HELLO);
     let conn = ServerConnection::new(tls).map_err(|e| Ended::Refused(e.to_string()))?;
     let mut link = Framed::new(StreamOwned::new(conn, stream), MAX_MESSAGE);
 
@@ -123,23 +122,34 @@ fn connection(stream: TcpStream, tls: Arc<ServerConfig>, input: &Sender<Input>) 
             "a certificate the store does not know, or a removed host's".into(),
         ));
     };
-    match hello {
-        HostMessage::Hello { version } if version == PROTOCOL_VERSION => {}
-        HostMessage::Hello { version } => {
-            return Err(Ended::Refused(format!("{} speaks hub protocol {version}", peer.name)));
-        }
-        other => return Err(Ended::Refused(format!("{} began with {other:?}", peer.name))),
+    let HostMessage::Hello { oldest, newest } = hello else {
+        return Err(Ended::Refused(format!("{} began with {hello:?}", peer.name)));
+    };
+    let Some(version) = agree((OLDEST_VERSION, PROTOCOL_VERSION), (oldest, newest)) else {
+        link.send(&HubMessage::Incompatible {
+            oldest: OLDEST_VERSION,
+            newest: PROTOCOL_VERSION,
+        })?;
+        // Not only in the log of a refused stranger: one of the household's hosts cannot report.
+        log!(
+            Warning,
+            "{} speaks versions {oldest} to {newest}, and this hub {OLDEST_VERSION} to {PROTOCOL_VERSION}: the older \
+             of the two needs an upgrade before it can report",
+            peer.name
+        );
+        return Err(Ended::Refused(format!("{} speaks no version this hub does", peer.name)));
+    };
+    if !pass.admit(peer.id) {
+        return Err(Ended::Refused("closed to make room".into()));
     }
-    link.send(&HubMessage::Hello {
-        version: PROTOCOL_VERSION,
-    })?;
-    link.get_ref()
-        .sock
-        .set_read_timeout(Some(IDLE))
-        .map_err(FrameError::Io)?;
+    link.send(&HubMessage::Hello { version })?;
+    link.get_mut().sock.allow_each(IDLE);
     log!(Info, "{} connected", peer.name);
     input
-        .send(Input::HeardFrom { host: peer.id })
+        .send(Input::HeardFrom {
+            host: peer.id,
+            health: None,
+        })
         .map_err(|_| Ended::StoreFailed)?;
     let ended = converse(&mut link, &peer, input);
     log!(
@@ -166,11 +176,14 @@ fn converse<S: std::io::Read + std::io::Write>(
                     reply,
                 })? {
                     Recorded::New(_) | Recorded::Duplicate => link.send(&HubMessage::Stored { id })?,
+                    Recorded::Forged => {
+                        return Err(Ended::Refused(format!("{} sent an alert in the hub's name", peer.name)));
+                    }
                     Recorded::HostRemoved => return Err(Ended::Refused(format!("{} has been removed", peer.name))),
                 }
             }
-            HostMessage::Heartbeat => input
-                .send(Input::HeardFrom { host: peer.id })
+            HostMessage::Heartbeat { health } => input
+                .send(Input::HeardFrom { host: peer.id, health })
                 .map_err(|_| Ended::StoreFailed)?,
             HostMessage::Hello { .. } => return Err(Ended::Refused(format!("{} said hello twice", peer.name))),
         }

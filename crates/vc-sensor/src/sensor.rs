@@ -1,35 +1,38 @@
 //! The sensor's one loop: fanotify events in, filtered changes out to the broker, commands back.
 //!
-//! One thread, blocking in `poll` on the fanotify group, the listening socket and the broker's connection. Changes
-//! that arrive while no broker is connected are read and dropped: the broker verifies everything watched whenever it
-//! connects, so what happened meanwhile is not lost, only not reported one by one.
+//! One thread, blocking in `poll` on the fanotify group, the listening socket, the mount table and the broker's
+//! connection. Changes that arrive while no broker is connected are read and dropped. The verification that is to make
+//! that safe, every time a broker connects, is not built yet, so today such a change goes unreported.
+//!
+//! The broker is told what is watched and what is not ([`Coverage`]) when it connects, when that changes, and every
+//! [`PULSE`], which is also how it knows the sensor has not hung.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use rustix::event::{PollFd, PollFlags, poll};
-use vc_proto::{BrokerCommand, Channel, Listener};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use vc_proto::{BrokerCommand, Channel, Coverage, Listener, PULSE, SensorMessage};
 
 use crate::broker_link::{BrokerUid, LinkError, accept_broker};
 use crate::config::Config;
-use crate::fanotify::{EventBuffer, Group, MarkError, Resolver, changes, fsid_of};
+use crate::cover::{Mounts, cover};
+use crate::fanotify::{EventBuffer, Group, Resolver, changes};
 use crate::filter::Filter;
+use crate::watch::ConfiguredPath;
 use vc_log::log;
 
 /// How long a connecting broker has to say `Hello`. Events queue in the kernel meanwhile.
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(2);
 
 /// How long a send may wait for the broker to read. Past it the broker is dropped as stalled rather than left to
-/// stall the sensor; it rescans when it reconnects.
+/// stall the sensor.
 const SEND_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub enum StartError {
     Group(io::Error),
-    Mark(MarkError),
-    Resolver(std::path::PathBuf, io::Error),
+    Mounts(io::Error),
     Socket(std::path::PathBuf, io::Error),
 }
 
@@ -37,14 +40,7 @@ impl fmt::Display for StartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StartError::Group(e) => write!(f, "fanotify_init: {e}"),
-            StartError::Mark(e) if e.error.raw_os_error() == Some(libc::EXDEV) => write!(
-                f,
-                "{e}: {} is in a btrfs subvolume, which takes no filesystem mark; the sensor will mount the top \
-                 level itself (docs/architecture.md, \"File integrity\"), but does not yet",
-                e.path.display()
-            ),
-            StartError::Mark(e) => write!(f, "{e}"),
-            StartError::Resolver(p, e) => write!(f, "opening {} to resolve handles: {e}", p.display()),
+            StartError::Mounts(e) => write!(f, "/proc/self/mountinfo: {e}"),
             StartError::Socket(p, e) => write!(f, "socket {}: {e}", p.display()),
         }
     }
@@ -54,8 +50,11 @@ impl std::error::Error for StartError {}
 
 #[derive(Debug)]
 pub struct Sensor {
+    configured: Vec<ConfiguredPath>,
     group: Group,
     filter: Filter<Resolver>,
+    coverage: Coverage,
+    mounts: Mounts,
     listener: Listener,
     broker_uid: BrokerUid,
     broker: Option<Channel>,
@@ -63,21 +62,15 @@ pub struct Sensor {
 }
 
 impl Sensor {
-    /// Marks every watched path's filesystem and listens for the broker. Marks are in place before the socket
+    /// Watches what it can of the configured paths and listens for the broker. Marks are in place before the socket
     /// exists, so a broker that has connected misses nothing that happens after.
     pub fn start(config: &Config, broker_uid: BrokerUid) -> Result<Self, StartError> {
         let group = Group::new().map_err(StartError::Group)?;
-        let mut resolvers = HashMap::new();
-        for w in config.watch.iter() {
-            let at = w.existing();
-            group.mark_filesystem(at).map_err(StartError::Mark)?;
-            let fsid = fsid_of(at).map_err(|e| StartError::Resolver(at.to_owned(), e))?;
-            if let std::collections::hash_map::Entry::Vacant(slot) = resolvers.entry(fsid) {
-                // A watched path may be a file; the resolver needs a directory on the same filesystem.
-                let dir = if at.is_dir() { at } else { at.parent().unwrap_or(at) };
-                slot.insert(Resolver::open(dir).map_err(|e| StartError::Resolver(dir.to_owned(), e))?);
-            }
-        }
+        // Opened before the first look at the mounts, so a change during it is seen as one after it.
+        let mounts = Mounts::open().map_err(StartError::Mounts)?;
+        let mut filter = Filter::default();
+        let coverage = cover(&group, &mut filter, &config.watch);
+        tell(&coverage);
         let socket_err = |e| StartError::Socket(config.socket.clone(), e);
         let listener = Listener::bind(&config.socket, 0o600).map_err(socket_err)?;
         // Only the broker's user may connect, and SO_PEERCRED says so again on accept; owning the socket to that user
@@ -85,8 +78,11 @@ impl Sensor {
         rustix::fs::chown(&config.socket, Some(rustix::process::Uid::from_raw(broker_uid.0)), None)
             .map_err(|e| socket_err(e.into()))?;
         Ok(Sensor {
+            configured: config.watch.clone(),
             group,
-            filter: Filter::new(config.watch.clone(), resolvers),
+            filter,
+            coverage,
+            mounts,
             listener,
             broker_uid,
             broker: None,
@@ -96,23 +92,35 @@ impl Sensor {
 
     /// Runs until an unrecoverable error. Nothing the broker does ends it.
     pub fn run(&mut self) -> io::Result<()> {
+        let mut pulse = Instant::now() + PULSE;
         loop {
-            let (events, connecting, broker) = {
+            let (events, connecting, mounts, broker) = {
                 let mut fds = vec![
                     PollFd::new(&self.group, PollFlags::IN),
                     PollFd::new(&self.listener, PollFlags::IN),
+                    PollFd::new(&self.mounts, PollFlags::PRI),
                 ];
                 if let Some(b) = &self.broker {
                     fds.push(PollFd::new(b, PollFlags::IN));
                 }
-                match poll(&mut fds, None) {
+                let left = pulse.saturating_duration_since(Instant::now());
+                let left = Timespec::try_from(left).expect("PULSE is far below the limit of a timespec");
+                match poll(&mut fds, Some(&left)) {
                     Ok(_) => {}
                     Err(rustix::io::Errno::INTR) => continue,
                     Err(e) => return Err(e.into()),
                 }
                 let ready = |i: usize| fds.get(i).is_some_and(|f| !f.revents().is_empty());
-                (ready(0), ready(1), ready(2))
+                (ready(0), ready(1), ready(2), ready(3))
             };
+            // The mounts first, so that events from a filesystem only now marked find it watched.
+            let due = Instant::now() >= pulse;
+            if mounts || due {
+                self.cover(due);
+            }
+            if due {
+                pulse = Instant::now() + PULSE;
+            }
             if connecting {
                 self.accept();
             }
@@ -122,6 +130,27 @@ impl Sensor {
             if events {
                 self.events()?;
             }
+        }
+    }
+
+    /// Looks again at what can be watched, and tells the broker if that changed, or anyway if `always`.
+    fn cover(&mut self, always: bool) {
+        let coverage = cover(&self.group, &mut self.filter, &self.configured);
+        let changed = coverage != self.coverage;
+        if changed {
+            tell(&coverage);
+            self.coverage = coverage;
+        }
+        if changed || always {
+            self.send_coverage();
+        }
+    }
+
+    fn send_coverage(&mut self) {
+        if let Some(channel) = &self.broker
+            && let Err(e) = channel.send(&SensorMessage::Coverage(self.coverage.clone()))
+        {
+            self.drop_broker(&format!("could not be sent to ({e})"));
         }
     }
 
@@ -141,6 +170,7 @@ impl Sensor {
                 } else {
                     log!(Info, "broker connected (pid {pid})");
                 }
+                self.send_coverage();
             }
             Err(LinkError::Rejected(peer)) => {
                 log!(
@@ -211,4 +241,17 @@ impl Sensor {
 fn drop_broker(broker: &mut Option<Channel>, why: &str) {
     *broker = None;
     log!(Notice, "broker {why}; dropping changes until it reconnects");
+}
+
+/// Says in the log what is watched, and each place that is not.
+fn tell(coverage: &Coverage) {
+    log!(
+        Info,
+        "watching {} of {} places",
+        coverage.places - coverage.unwatched,
+        coverage.places
+    );
+    for gap in &coverage.gaps {
+        log!(Warning, "not watching {:?}: {}", gap.path, gap.reason);
+    }
 }

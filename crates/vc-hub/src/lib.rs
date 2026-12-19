@@ -8,6 +8,7 @@
 
 pub mod ca_file;
 pub mod config;
+pub mod door;
 pub mod enrol;
 pub mod server;
 pub mod service;

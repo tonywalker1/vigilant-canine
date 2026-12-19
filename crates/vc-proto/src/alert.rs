@@ -1,6 +1,7 @@
 //! The closed sets that describe an alert, shared by everything that stores or carries one: the broker's store, its
-//! D-Bus API, and the link to the hub. Each member has a stable name, used in SQL `CHECK`s and on D-Bus, and a serde
-//! form for the hub link, where both ends agree on `hub::PROTOCOL_VERSION` before any of them crosses.
+//! D-Bus API, and the link to the hub. Each member has a stable name, used in SQL `CHECK`s, on D-Bus, and on the hub
+//! link, where a category or a source travels as that name (`hub::Label`) so that a hub older than its hosts keeps an
+//! alert of a kind it has never heard of.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,7 @@ macro_rules! named {
         }
     };
 }
+pub(crate) use named;
 
 named! {
     /// How severe an alert is, least first, so that `max` and comparisons mean what they say.
@@ -42,12 +44,16 @@ named! {
 named! {
     Category {
         FileIntegrity => "file_integrity",
+        /// Vigilant Canine itself: what it is, or is no longer, able to watch.
+        Monitoring => "monitoring",
     }
 }
 
 named! {
     Source {
         Fanotify => "fanotify",
+        /// The broker, about the host it runs on.
+        Broker => "broker",
     }
 }
 

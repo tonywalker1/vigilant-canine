@@ -3,14 +3,17 @@
 
 use std::pin::Pin;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_core::Stream;
-use vc_api::{ACKNOWLEDGE, BrokerProxy, Bus, LIST_LIMIT, READ, WireAlert, access_denied as denied};
+use vc_api::{
+    ACKNOWLEDGE, BrokerProxy, Bus, LIST_LIMIT, READ, WireAlert, WireGap, WireHealth, access_denied as denied,
+};
 use vc_broker::dbus;
+use vc_broker::health::SETTLE;
 use vc_broker::service::{self, Input};
 use vc_broker::store::Store;
-use vc_proto::{EntryChange, EventPath, FileChange, Object, RawPath, SensorMessage};
+use vc_proto::{Coverage, EntryChange, EventPath, FileChange, Gap, Object, RawPath, SensorMessage};
 use vc_testbus::{Asked, Polkit, PrivateBus};
 use zbus::proxy::MethodFlags;
 
@@ -60,15 +63,30 @@ fn start_broker(address: &str) -> zbus::Result<mpsc::Sender<Input>> {
     let conn = connected.recv().unwrap()?;
     std::thread::spawn(move || {
         let store = Store::in_memory().unwrap();
-        service::serve(&store, inputs, |id, severity| dbus::raise(&conn, id, severity).unwrap()).unwrap();
+        service::serve(&store, inputs, SETTLE, |event| dbus::announce(&conn, event).unwrap()).unwrap();
     });
     Ok(input)
 }
 
+/// The next signal, within ten seconds: a signal that never comes is a failure, not a test that never ends.
 async fn next<S: Stream + Unpin>(stream: &mut S) -> S::Item {
-    std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx))
-        .await
-        .expect("the stream ended")
+    const WITHIN: Duration = Duration::from_secs(10);
+    let began = Instant::now();
+    let mut waking = false;
+    std::future::poll_fn(|cx| {
+        assert!(began.elapsed() < WITHIN, "no signal came");
+        if !waking {
+            waking = true;
+            let waker = cx.waker().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(WITHIN);
+                waker.wake();
+            });
+        }
+        Pin::new(&mut *stream).poll_next(cx)
+    })
+    .await
+    .expect("the stream ended")
 }
 
 #[test]
@@ -98,6 +116,60 @@ fn an_authorized_caller_is_told_of_an_alert_and_reads_it_with_its_raw_path() {
 
         let me = conn.unique_name().unwrap().to_string();
         assert_eq!(h.asked(), vec![(me.clone(), READ.into(), 0), (me, READ.into(), 0)]);
+    });
+}
+
+#[test]
+fn a_client_is_told_when_the_watching_changes_and_may_ask_what_is_not_watched() {
+    let h = Harness::new("health", Some(&[READ]));
+    zbus::block_on(async {
+        let (_conn, broker) = h.client().await;
+        let mut changed = broker.receive_health_changed().await.unwrap();
+        let none = WireHealth {
+            state: "not_watching".into(),
+            unwatched: 0,
+            gaps: vec![],
+        };
+        assert_eq!(broker.get_health().await.unwrap(), none, "no sensor has connected");
+
+        let gap = Gap {
+            path: RawPath::new(b"/home/\xff".to_vec()).unwrap(),
+            reason: "why".into(),
+        };
+        let coverage = Coverage::new(2, vec![gap]);
+        for _ in 0..2 {
+            let msg = SensorMessage::Coverage(coverage.clone());
+            h.input.send(Input::Sensor(msg)).unwrap();
+        }
+        let signal = next(&mut changed).await;
+        assert_eq!(
+            signal.message().body().signature().to_string_no_parens(),
+            "",
+            "the signal says nothing but that"
+        );
+        let partly = WireHealth {
+            state: "partly".into(),
+            unwatched: 1,
+            gaps: vec![WireGap {
+                path: b"/home/\xff".to_vec(),
+                reason: "why".into(),
+            }],
+        };
+        assert_eq!(broker.get_health().await.unwrap(), partly);
+
+        h.input.send(Input::SensorLost).unwrap();
+        next(&mut changed).await;
+        assert_eq!(broker.get_health().await.unwrap(), none);
+    });
+}
+
+#[test]
+fn what_is_not_watched_is_told_only_to_those_who_may_read_alerts() {
+    let h = Harness::new("health-refused", Some(&[]));
+    zbus::block_on(async {
+        let (_conn, broker) = h.client().await;
+        let err = broker.get_health().await.unwrap_err();
+        assert!(denied(&err), "{err}");
     });
 }
 

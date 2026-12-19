@@ -41,13 +41,30 @@ fn component(entry: &DirEntry) -> Component {
     Component::new(entry.name.as_os_str().as_bytes()).expect("an EntryName is a valid Component")
 }
 
-impl<R: Resolve> Filter<R> {
-    pub fn new(watch: WatchSet, resolvers: HashMap<Fsid, R>) -> Self {
+impl<R> Default for Filter<R> {
+    /// Watches nothing until told what to.
+    fn default() -> Self {
         Filter {
-            watch,
-            resolvers,
+            watch: WatchSet::default(),
+            resolvers: HashMap::new(),
             dirs: DirPaths::new(REMEMBERED_DIRS),
         }
+    }
+}
+
+impl<R: Resolve> Filter<R> {
+    /// Replaces the paths watched.
+    pub fn watch(&mut self, watch: WatchSet) {
+        self.watch = watch;
+    }
+
+    /// Whether directories on the filesystem `fsid` can be located.
+    pub fn resolves(&self, fsid: Fsid) -> bool {
+        self.resolvers.contains_key(&fsid)
+    }
+
+    pub fn resolve_with(&mut self, fsid: Fsid, resolver: R) {
+        self.resolvers.insert(fsid, resolver);
     }
 
     /// The message for a change, or `None` if nothing about it is watched. A rename is sent if either end is, with
@@ -123,6 +140,7 @@ fn object_of(object: Object) -> vc_proto::Object {
 mod tests {
     use super::*;
     use crate::fanotify::{EntryName, FileHandle};
+    use crate::watch::ConfiguredPath;
     use std::cell::RefCell;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -151,8 +169,15 @@ mod tests {
             let name = Path::new(dir).file_name().unwrap().as_bytes();
             kernel.0.borrow_mut().insert(handle(name), PathBuf::from(dir));
         }
-        let watch = WatchSet::new(["/w/watched"]).unwrap();
-        Filter::new(watch, HashMap::from([(FS, kernel)]))
+        watching(kernel)
+    }
+
+    fn watching(kernel: Kernel) -> Filter<Kernel> {
+        let watched = ConfiguredPath::new(Path::new("/w/watched")).unwrap().locate().unwrap();
+        let mut f = Filter::default();
+        f.watch(WatchSet::new([watched]));
+        f.resolve_with(FS, kernel);
+        f
     }
 
     fn handle(dir: &[u8]) -> FileHandle {
@@ -220,7 +245,7 @@ mod tests {
     fn the_watched_directory_itself_is_watched() {
         let kernel = Kernel::default();
         kernel.0.borrow_mut().insert(handle(b"w"), PathBuf::from("/w"));
-        let mut f = Filter::new(WatchSet::new(["/w/watched"]).unwrap(), HashMap::from([(FS, kernel)]));
+        let mut f = watching(kernel);
         assert_eq!(
             sent_path(f.message(&created(entry("w", "watched")))),
             Some(resolved("/w/watched"))

@@ -1,7 +1,10 @@
 //! The main window: whether anything on this computer needs attention, and the alerts behind that answer
 //! (decided 2026-12-16: the status, then the alerts; a viewer will put a host list in front of the same page).
 //!
-//! The alerts are read again whenever the broker raises one or its name changes hands, so the window follows the
+//! A computer that is not being watched is never said to be well: what is not watched is read with the alerts, and the
+//! answer at the top says so.
+//!
+//! Both are read again whenever the broker raises an alert, says the watching changed, or its name changes hands, so the window follows the
 //! broker starting, stopping and restarting without being told. Reads that overlap are run one after another, and
 //! cues that arrive during a read cost one more read, not one each.
 
@@ -10,7 +13,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gtk::{CompositeTemplate, glib};
-use vc_api::{Bus, WireAlert};
+use vc_api::{Bus, WireAlert, WireHealth};
 
 use crate::alert_page::AlertPage;
 use crate::client::{Client, Failure};
@@ -37,7 +40,13 @@ mod imp {
         #[template_child]
         pub headline: TemplateChild<gtk::Label>,
         #[template_child]
+        pub detail: TemplateChild<gtk::Label>,
+        #[template_child]
         pub host: TemplateChild<gtk::Label>,
+        #[template_child]
+        pub gaps_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        pub gaps_list: TemplateChild<gtk::ListBox>,
         #[template_child]
         pub attention_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
@@ -170,13 +179,13 @@ impl Window {
         imp.unlock.set_sensitive(false);
         let w = self.downgrade();
         glib::spawn_future_local(async move {
-            let result = client.list(interactive).await;
+            let result = client.read(interactive).await;
             let Some(window) = w.upgrade() else { return };
             let imp = window.imp();
             imp.reading.set(false);
             imp.unlock.set_sensitive(true);
             match result {
-                Ok(alerts) => window.show(alerts),
+                Ok((alerts, health)) => window.show(alerts, &health),
                 Err(e) => window.fail(e),
             }
             if let Some(interactive) = imp.again.take() {
@@ -198,17 +207,29 @@ impl Window {
         imp.stack.set_visible_child_name(name);
     }
 
-    fn show(&self, alerts: Vec<WireAlert>) {
+    fn show(&self, alerts: Vec<WireAlert>, health: &WireHealth) {
         let imp = self.imp();
         let split = model::split(alerts);
-        let headline = model::headline(&split.attention);
+        let headline = model::headline(&split.attention, health);
         imp.headline.set_label(&headline.text);
+        imp.detail.set_label(headline.detail.as_deref().unwrap_or_default());
+        imp.detail.set_visible(headline.detail.is_some());
         imp.status_icon.set_icon_name(Some(headline.icon));
         if !imp.class.get().is_empty() {
             imp.status_icon.remove_css_class(imp.class.get());
         }
         imp.status_icon.add_css_class(headline.class);
         imp.class.set(headline.class);
+        let gaps = model::gaps(health);
+        imp.gaps_list.remove_all();
+        for (title, reason) in &gaps {
+            // A configured path and the kernel's words: never markup, as in an alert's row.
+            let row = adw::ActionRow::builder().use_markup(false).build();
+            row.set_title(title);
+            row.set_subtitle(reason);
+            imp.gaps_list.append(&row);
+        }
+        imp.gaps_group.set_visible(!gaps.is_empty());
         for (group, list, alerts) in [
             (&imp.attention_group, &imp.attention_list, &split.attention),
             (&imp.earlier_group, &imp.earlier_list, &split.earlier),

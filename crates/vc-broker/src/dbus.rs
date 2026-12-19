@@ -20,11 +20,11 @@ use zbus::message::{Flags, Header};
 use zbus::object_server::SignalEmitter;
 use zbus::{Connection, Variant, fdo, interface, proxy};
 
-use crate::alert::Severity;
-use crate::service::{Input, Query, QueryFailed, Reply};
+use crate::health::Watch;
+use crate::service::{Event, Input, Query, QueryFailed, Reply};
 use crate::store::StoredAlert;
 
-pub use vc_api::{ACKNOWLEDGE, Bus, LIST_LIMIT, NAME, PATH, READ, WireAlert};
+pub use vc_api::{ACKNOWLEDGE, Bus, LIST_LIMIT, NAME, PATH, READ, WireAlert, WireGap, WireHealth};
 
 fn wire(a: StoredAlert) -> WireAlert {
     WireAlert {
@@ -36,6 +36,25 @@ fn wire(a: StoredAlert) -> WireAlert {
         summary: a.alert.summary,
         acknowledged: a.acknowledged,
         created_at: a.created_at,
+    }
+}
+
+fn wire_health(watch: Watch) -> WireHealth {
+    let state = watch.health().as_str().to_owned();
+    let (unwatched, gaps) = match watch {
+        Watch::NoSensor => (0, Vec::new()),
+        Watch::Sensor(c) => (c.unwatched, c.gaps),
+    };
+    WireHealth {
+        state,
+        unwatched,
+        gaps: gaps
+            .into_iter()
+            .map(|g| WireGap {
+                path: g.path.into(),
+                reason: g.reason,
+            })
+            .collect(),
     }
 }
 
@@ -122,7 +141,7 @@ impl Alerts {
 
 #[interface(name = "io.github.tonywalker1.VigilantCanine1")]
 impl Alerts {
-    /// The newest alerts first, at most `limit` of them, and never more than `LIST_LIMIT`.
+    /// At most `limit` alerts, and never more than `LIST_LIMIT`: the unacknowledged first, each kind newest first.
     async fn list_alerts(
         &self,
         limit: u32,
@@ -132,7 +151,7 @@ impl Alerts {
         authorize(conn, &header, READ).await?;
         let limit = limit.min(LIST_LIMIT);
         Ok(self
-            .ask(|reply| Query::Recent { limit, reply })
+            .ask(|reply| Query::List { limit, reply })
             .await?
             .into_iter()
             .map(wire)
@@ -165,6 +184,21 @@ impl Alerts {
         }
     }
 
+    /// Whether this computer is being watched at this moment. A client that shows "no alerts" without asking this
+    /// cannot tell a quiet computer from one nobody is looking at.
+    async fn get_health(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> fdo::Result<WireHealth> {
+        authorize(conn, &header, READ).await?;
+        Ok(wire_health(self.ask(|reply| Query::Watch { reply }).await?))
+    }
+
+    /// What `GetHealth` answers has changed; what to is for it to say, to those polkit lets ask.
+    #[zbus(signal)]
+    async fn health_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
     /// An alert was stored. Only its id and severity: what it says needs `GetAlert`, which polkit guards.
     #[zbus(signal)]
     async fn alert_raised(emitter: &SignalEmitter<'_>, id: i64, severity: &str) -> zbus::Result<()>;
@@ -192,10 +226,15 @@ pub fn run(bus: Bus, input: Sender<Input>, ready: Sender<zbus::Result<Connection
     })
 }
 
-/// Emits `AlertRaised` from a thread other than the D-Bus one; that thread keeps driving the connection meanwhile.
-/// It goes through the function `#[interface]` generates, so the body is, by construction, the arguments the
-/// interface declares and introspects as.
-pub fn raise(conn: &Connection, id: i64, severity: Severity) -> zbus::Result<()> {
+/// Emits the signal for an event, if it has one, from a thread other than the D-Bus one; that thread keeps driving the
+/// connection meanwhile. It goes through the functions `#[interface]` generates, so the body is, by construction, the
+/// arguments the interface declares and introspects as.
+pub fn announce(conn: &Connection, event: Event) -> zbus::Result<()> {
     let emitter = SignalEmitter::new(conn, PATH)?;
-    zbus::block_on(Alerts::alert_raised(&emitter, id, severity.as_str()))
+    match event {
+        Event::Raised { id, severity } => zbus::block_on(Alerts::alert_raised(&emitter, id, severity.as_str())),
+        Event::WatchChanged => zbus::block_on(Alerts::health_changed(&emitter)),
+        // For the hub alone: a client of this interface is told of the change itself, at once.
+        Event::Settled => Ok(()),
+    }
 }
