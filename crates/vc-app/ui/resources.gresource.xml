@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The templates, compiled from ui/*.blp by build.rs. Paths here are relative to that output. -->
+<gresources>
+  <gresource prefix="/io/github/tonywalker1/VigilantCanine/ui">
+    <file compressed="true" preprocess="xml-stripblanks">window.ui</file>
+    <file compressed="true" preprocess="xml-stripblanks">alert-page.ui</file>
+  </gresource>
+</gresources>

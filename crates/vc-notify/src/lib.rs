@@ -24,7 +24,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use futures_core::Stream;
-use vc_api::{BrokerProxy, Bus, Severity, access_denied};
+use vc_api::{APP_ID, BrokerProxy, Bus, Severity, access_denied};
 use vc_log::log;
 use zbus::{Connection, Variant};
 
@@ -115,7 +115,12 @@ fn post_one(server: &NotificationsProxy<'_>, post: &Post, current: u32, markup: 
         Post::Replace(s) => (s, current),
     };
     let text = render(shown, markup);
-    let hints = HashMap::from([("urgency", Variant::from(text.urgency))]);
+    // GNOME opens the app named here when a notification without actions is clicked (GNOME Shell 48,
+    // notificationDaemon.js: `source.open()` activates the app found from `desktop-entry`).
+    let hints = HashMap::from([
+        ("urgency", Variant::from(text.urgency)),
+        ("desktop-entry", Variant::from(APP_ID)),
+    ]);
     match zbus::block_on(server.notify(APP_NAME, replaces, text.icon, &text.title, &text.body, &[], &hints, -1)) {
         Ok(id) => id,
         Err(e) => {

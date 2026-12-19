@@ -1,0 +1,92 @@
+using Gtk 4.0;
+using Adw 1;
+
+// One alert: what happened, where and when, what to do about it, and the one thing the app can do, acknowledge it.
+// Every row is filled from code with use-markup off, since a summary or a path can hold any text at all.
+template $VcAlertPage: Adw.NavigationPage {
+  title: _("Alert");
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        Label summary {
+          wrap: true;
+          wrap-mode: word_char;
+          xalign: 0;
+          selectable: true;
+
+          styles [
+            "title-3",
+          ]
+        }
+      }
+
+      Adw.PreferencesGroup {
+        title: _("Details");
+
+        Adw.ActionRow severity_row {
+          title: _("Severity");
+          use-markup: false;
+
+          styles [
+            "property",
+          ]
+        }
+
+        Adw.ActionRow when_row {
+          title: _("When");
+          use-markup: false;
+
+          styles [
+            "property",
+          ]
+        }
+
+        Adw.ActionRow path_row {
+          title: _("File");
+          use-markup: false;
+          subtitle-selectable: true;
+
+          styles [
+            "property",
+          ]
+        }
+      }
+
+      Adw.PreferencesGroup advice_group {
+        title: _("What to Do");
+
+        Label advice {
+          wrap: true;
+          xalign: 0;
+        }
+      }
+
+      Adw.PreferencesGroup {
+        Button acknowledge {
+          label: _("_Acknowledge");
+          use-underline: true;
+          halign: center;
+          clicked => $on_acknowledge() swapped;
+
+          styles [
+            "pill",
+            "suggested-action",
+          ]
+        }
+
+        Label acknowledged {
+          label: _("Acknowledged");
+          visible: false;
+
+          styles [
+            "dimmed",
+          ]
+        }
+      }
+    };
+  };
+}

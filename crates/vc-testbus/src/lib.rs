@@ -79,11 +79,18 @@ impl Drop for PrivateBus {
     }
 }
 
+/// polkit's `AllowUserInteraction` flag.
+pub const ALLOW_USER_INTERACTION: u32 = 1;
+
 /// One question polkit was asked: the subject's bus name, the action and the flags.
 pub type Asked = (String, String, u32);
 
 struct FakeAuthority {
     granted: HashSet<String>,
+    /// Granted only when the caller allowed a prompt, as if an administrator's password were given; then kept for that
+    /// caller, as `auth_admin_keep` does.
+    on_prompt: HashSet<String>,
+    kept: Mutex<HashSet<(String, String)>>,
     asked: Arc<Mutex<Vec<Asked>>>,
 }
 
@@ -99,8 +106,20 @@ impl FakeAuthority {
     ) -> fdo::Result<(bool, bool, HashMap<String, String>)> {
         assert_eq!(subject.0, "system-bus-name");
         let name = subject.1["name"].downcast_ref::<&str>().unwrap().to_owned();
-        self.asked.lock().unwrap().push((name, action_id.clone(), flags));
-        Ok((self.granted.contains(&action_id), false, HashMap::new()))
+        self.asked
+            .lock()
+            .unwrap()
+            .push((name.clone(), action_id.clone(), flags));
+        let key = (name, action_id);
+        let mut kept = self.kept.lock().unwrap();
+        if flags & ALLOW_USER_INTERACTION != 0 && self.on_prompt.contains(&key.1) {
+            kept.insert(key.clone());
+        }
+        Ok((
+            self.granted.contains(&key.1) || kept.contains(&key),
+            false,
+            HashMap::new(),
+        ))
     }
 }
 
@@ -113,9 +132,17 @@ pub struct Polkit {
 
 impl Polkit {
     pub fn serve(bus: &PrivateBus, granted: &[&str]) -> Self {
+        Self::serve_with_prompt(bus, granted, &[])
+    }
+
+    /// As `serve`, and also granting the actions in `on_prompt` to a caller that allows a prompt, from then on.
+    pub fn serve_with_prompt(bus: &PrivateBus, granted: &[&str], on_prompt: &[&str]) -> Self {
         let asked = Arc::new(Mutex::new(Vec::new()));
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
         let authority = FakeAuthority {
-            granted: granted.iter().map(|s| s.to_string()).collect(),
+            granted: set(granted),
+            on_prompt: set(on_prompt),
+            kept: Mutex::new(HashSet::new()),
             asked: asked.clone(),
         };
         let (ready, up) = mpsc::channel();

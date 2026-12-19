@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A placeholder: a shield with a tick, in GNOME's palette, until the app has a designed icon. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <path d="M64 10 L108 26 V60 C108 88 88 108 64 118 C40 108 20 88 20 60 V26 Z" fill="#1a5fb4"/>
+  <path d="M64 16 L102 30 V60 C102 84 85 101 64 110 C43 101 26 84 26 60 V30 Z" fill="#3584e4"/>
+  <path d="M44 62 L58 76 L86 46" fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round"
+        stroke-linejoin="round"/>
+</svg>

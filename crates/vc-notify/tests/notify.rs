@@ -28,6 +28,8 @@ struct Posted {
     body: String,
     urgency: u8,
     actions: usize,
+    /// The `desktop-entry` hint, which names the app a click opens.
+    entry: String,
 }
 
 #[derive(Default)]
@@ -63,6 +65,7 @@ impl FakeServer {
             body,
             urgency: hints["urgency"].downcast_ref::<u8>().unwrap(),
             actions: actions.len(),
+            entry: hints["desktop-entry"].downcast_ref::<&str>().unwrap().to_owned(),
         });
         id
     }
@@ -199,6 +202,7 @@ fn an_administrator_is_shown_what_the_alert_says_with_markup_escaped() {
             body: "Wrote &quot;/home/u/&lt;b&gt;x&lt;/b&gt;&quot;".into(),
             urgency: 1,
             actions: 0,
+            entry: "io.github.tonywalker1.VigilantCanine".into(),
         }
     );
     let asked = h.polkit.asked();
